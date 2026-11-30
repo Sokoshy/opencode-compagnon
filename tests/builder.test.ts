@@ -369,6 +369,29 @@ test("runBuilder: parent model absent → no model, no switchModel", async () =>
   assert.equal("model" in callInput(calls, "create"), false);
 });
 
+test("runBuilder: configured model overrides the parent model", async () => {
+  const configured = { id: "zai-glm-5-3", providerID: "mistral", variant: "max" };
+  const { deps, calls } = makeDeps();
+  deps.resolveModel = () => configured;
+  const builder = createBuilder(deps);
+  const result = await builder.run("parent", "step");
+  assert.equal(result.ok, true);
+  assert.deepEqual(callInput(calls, "create").model, configured);
+  assert.deepEqual(callInput(calls, "switchModel"), { sessionID: "builder-child", model: configured });
+});
+
+test("runBuilder: a throwing model resolver falls back to the parent model", async () => {
+  const { deps, calls } = makeDeps();
+  deps.resolveModel = () => {
+    throw new Error("bad config");
+  };
+  const builder = createBuilder(deps);
+  const result = await builder.run("parent", "step");
+  assert.equal(result.ok, true);
+  assert.deepEqual(callInput(calls, "create").model, MODEL);
+  assert.deepEqual(callInput(calls, "switchModel"), { sessionID: "builder-child", model: MODEL });
+});
+
 test("runBuilder: off and builder sessions are skipped; double run is guarded", async () => {
   const off = makeDeps();
   const offBuilder = createBuilder({ ...off.deps, isOff: () => true });

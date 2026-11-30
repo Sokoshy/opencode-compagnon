@@ -24,16 +24,17 @@ Elle est toujours enregistrée, même quand la session est « off ». La sous-co
 | `/compagnon gate on\|off` | Arme ou désarme le gate de **cette session** en mémoire. | Mémoire seulement (`gateStates`) ; `config.json` n'est pas modifié. | Ignoré silencieusement. |
 | `/compagnon level 0..5` | Change le niveau du dial et synchronise le mode. | `~/.compagnon/config.json` (`level`), sauvegarde atomique. | Ignoré silencieusement. |
 | `/compagnon mode sidecar\|inline\|light\|off` | Change le mode et synchronise le niveau. | `~/.compagnon/config.json` (`mode`), sauvegarde atomique. | Ignoré silencieusement. |
+| `/compagnon model <provider/model[#variant]>\|inherit` | Change le modèle du builder. | `~/.compagnon/config.json` (`builderModel`), sauvegarde atomique. | Ignoré silencieusement. |
 | `/compagnon ship [minutes] <raison>` | Désarme temporairement le gate de la session pendant `minutes` (défaut 10, plafond 24 h) avec une raison obligatoire. | Mémoire seulement (`shipUntil`, `shipReason` de la session). | Ignoré silencieusement. |
 | `/compagnon pause` | Écrit `Learning mode: paused` dans le `profile.md` du projet. | Projet : `.compagnon/profile.md`. | Ignoré silencieusement. |
 | `/compagnon resume` | Écrit `Learning mode: active`, puis envoie un rappel synthétique pour re-présenter un checkpoint en attente. | Projet : `profile.md` ; rappel `ctx.session.synthetic` (`compagnon-resume`). | Ignoré silencieusement. |
 | `/compagnon reset` | Prévisualise les notes à réinitialiser et affiche une empreinte ; ne touche à rien. | Aucune écriture. | Ignoré silencieusement. |
 | `/compagnon reset <empreinte>` | Vérifie l'empreinte, sauvegarde puis remplace `profile.md`, `progress.md`, `project-map.md`. | Projet : notes + `backups/reset-<ISO>-<rand>/`. | Ignoré silencieusement. |
-| `/compagnon dashboard on\|off` | Démarre ou arrête le dashboard HTTP local. | URL et serveur en mémoire ; `config.dashboard.port`/`autoOpen` sont lus au setup. | Fonctionne (y compris off). |
+| `/compagnon dashboard on\|off\|open` | Démarre/arrête le serveur, ou ouvre l'URL dans le navigateur. | URL et serveur en mémoire ; `config.dashboard.port` est lu au setup. | Fonctionne (y compris off). |
 | `/compagnon off` | Coupe l'apprentissage pour cette session : hooks, tools, gate, builder, capture, approvals. | Mémoire seulement (`offSessions`) ; le disque n'est pas touché. | Idempotent. |
 | `/compagnon on` | Réactive l'apprentissage pour cette session. | Mémoire seulement. | Fonctionne. |
 
-Le filtre « off » est appliqué avant tout handler. La liste autorisée en off est exactement : `""` (sans argument), `off`, `on`, `status`, `dashboard`. Toute autre sous-commande est ignorée sans message d'erreur, y compris `gate`, `level`, `mode`, `ship`, `pause`, `resume`, `reset` et `learn`. Les sous-commandes interdites ne produisent donc ni effet ni réponse d'usage.
+Le filtre « off » est appliqué avant tout handler. La liste autorisée en off est exactement : `""` (sans argument), `off`, `on`, `status`, `dashboard`. Toute autre sous-commande est ignorée sans message d'erreur, y compris `gate`, `level`, `mode`, `model`, `ship`, `pause`, `resume`, `reset` et `learn`. Les sous-commandes interdites ne produisent donc ni effet ni réponse d'usage.
 
 ### 1.2 Détail par sous-commande
 
@@ -54,6 +55,7 @@ La réponse contient, dans cet ordre :
 - `ship none` ou `ship <minutes> min (<raison>)` ;
 - `dashboard off`, `dashboard active at <url>`, ou `dashboard active at <url> (detached — owned by another session)` ;
 - `state <dir|none> (active|inactive)`, `pending no` ou `pending yes (pending decision)` ;
+- `builder model <provider/model[#variant]|parent>` ;
 - `mode <mode>`, `level <n> (<nom>)`.
 
 Le répertoire d'état est découvert à chaque appel par `discoverStateDir(ctx.location.directory)`. Le profil est actif si `profileIsActive` accepte le fichier ; une décision est pendante si `progress.md` contient un titre `##` commençant par `Pending` (insensible à la casse), par exemple `## Pending decision`.
@@ -108,6 +110,25 @@ La commande met à jour `config.mode`, synchronise la paire niveau/mode, puis sa
 - mode enseignant (`sidecar`, `inline`, `light`) avec niveau 0 → niveau 1.
 
 Le mode est persisté et affiché par le dashboard. Dans le code actuel, `sidecar`, `inline` et `light` ne changent pas le comportement du plugin ; `off` est lu par le rappel de cartes dues (`capture-glue.ts`) et coupe ce rappel. `mode off` n'est pas `/compagnon off` : il ne coupe ni les hooks, ni les tools, ni le gate de la session.
+
+#### `model <provider/model[#variant]>|inherit`
+
+`inherit` vide `config.builderModel` : le builder reprend le modèle de la session parente. Sinon la référence est validée, sauvegardée dans `config.json`, et utilisée au prochain run du builder.
+
+```text
+compagnon model: builder mistral/mistral-large-4#high.
+compagnon model: builder inherits the parent model.
+```
+
+Une référence sans `/`, avec un provider ou un model vide, ou une variante inconnue est refusée :
+
+```text
+compagnon model: invalid reference — use provider/model[#variant].
+compagnon model: not available — mistral/missing.
+compagnon model: unknown variant — mistral/mistral-large-4#nope.
+```
+
+Si la sauvegarde échoue, l'ancienne valeur est restaurée et la commande répond `compagnon model: not saved.` Le modèle est lu à chaque run : aucun `/reload` n'est nécessaire.
 
 #### `ship [minutes] <raison>`
 
@@ -174,9 +195,9 @@ Avec `<empreinte>`, `resetNotes` vérifie d'abord que l'empreinte correspond enc
 
 Une empreinte d'un autre projet ou d'un état modifié est refusée avant toute écriture. Le deck global `~/.compagnon/` n'est pas touché ; seules les trois notes du projet le sont, et les liens symboliques ne sont pas suivis.
 
-#### `dashboard on|off`
+#### `dashboard on|off|open`
 
-`dashboard on` démarre le serveur loopback via `createDashboardLifecycle.start({ sessionID, delivery })`. Le lifecycle notifie :
+`dashboard on` démarre le serveur loopback via `createDashboardLifecycle.start({ sessionID, delivery })` et notifie :
 
 ```text
 Dashboard: <url>
@@ -194,7 +215,13 @@ En cas d'échec :
 Dashboard unavailable.
 ```
 
-Il ouvre le navigateur **seulement lors de cette commande**, si `config.dashboard.autoOpen` est vrai et si l'URL a changé (ou qu'aucune URL n'existait). Un `on` répété sur la même URL ne rouvre pas le navigateur.
+`dashboard on` **n'ouvre jamais le navigateur**. Le serveur démarre aussi automatiquement, silencieusement (sans notification ni navigateur), à la première `compagnon_lesson create` d'une session active.
+
+`dashboard open` démarre le serveur s'il ne tourne pas, puis ouvre l'URL dans le navigateur par défaut du système :
+
+```text
+Dashboard opened: <url>
+```
 
 `dashboard off` arrête le serveur possédé et répond :
 
@@ -207,10 +234,10 @@ Si l'URL appartenait à une autre session, la réponse précise `stopped (detach
 Sans argument valide :
 
 ```text
-compagnon dashboard: usage — /compagnon dashboard on|off.
+compagnon dashboard: usage — /compagnon dashboard on|off|open.
 ```
 
-Le dashboard reste disponible quand la session est off. Il n'est jamais démarré au setup, à la création d'une session, ni par un hook. `config.dashboard.port` et `autoOpen` sont lus une fois au setup ; modifier `config.json` à la main demande un `/reload`.
+Le dashboard reste disponible quand la session est off. `config.dashboard.port` est lu au setup ; modifier `config.json` à la main demande un `/reload`.
 
 #### `off` et `on`
 
@@ -638,7 +665,7 @@ Ne pas confondre avec le rappel de cartes dues : celui-ci est un `ctx.session.sy
 | Leçons, cartes, quiz | `~/.compagnon/deck.json` | Persistant ; un deck global pour tous les projets. |
 | Dashboard | Serveur loopback + URL en mémoire | Arrêté au cleanup ; jamais démarré au setup. |
 
-Le setup lit `config` une fois. Les commandes `level` et `mode` modifient l'objet en mémoire puis écrivent le fichier ; les autres commandes ne écrivent pas `config.json`. Le dashboard utilise l'objet `config` chargé au setup pour `port`/`autoOpen`, d'où la nécessité d'un `/reload` après une édition manuelle.
+Le setup lit `config` une fois. Les commandes `level`, `mode` et `model` modifient l'objet en mémoire puis écrivent le fichier ; les autres commandes ne écrivent pas `config.json`. Le dashboard utilise l'objet `config` chargé au setup pour `port`, d'où la nécessité d'un `/reload` après une édition manuelle.
 
 ## 6. Écarts et points de vigilance
 

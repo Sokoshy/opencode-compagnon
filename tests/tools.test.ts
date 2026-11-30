@@ -18,6 +18,27 @@ mock.module("node:os", () => ({
   default: { ...os, homedir: () => sandboxHome },
 }));
 
+// The first `compagnon_lesson create` auto-starts the dashboard server; keep
+// the tests off real ports and browsers.
+mock.module(path.resolve(import.meta.dirname, "../src/dashboard-server.ts"), () => ({
+  createDashboard: () => {
+    let current: string | null = null;
+    return {
+      start: async () => {
+        current = "http://127.0.0.1:4747/";
+        return current;
+      },
+      url: () => current,
+      stop: () => {
+        current = null;
+      },
+      owned: () => true,
+      viewerActive: async () => false,
+    };
+  },
+  openBrowser: () => true,
+}));
+
 const { default: plugin } = await import("../src/index.ts");
 const { compagnonDir } = await import("../src/config.ts");
 const { loadDeck } = await import("../src/deck.ts");

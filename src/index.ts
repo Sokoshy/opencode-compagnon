@@ -30,10 +30,11 @@
  *   a working-tree diff, then a DATA report on the parent. Builder child
  *   sessions bypass the permission gate and skip every learning hook; parent
  *   gate budget stays 0. `session.deleted` cleans child/parent state.
- * - Phase 7: explicit `/compagnon dashboard on|off` via
- *   `src/dashboard-lifecycle.ts` (`createDashboard` untouched); no start at
- *   setup/session creation, no UI access. `dashboard on` works even when the
- *   session is off.
+ * - Phase 7: `/compagnon dashboard on|off|open` via
+ *   `src/dashboard-lifecycle.ts` (`createDashboard` untouched); the first
+ *   `compagnon_lesson create` starts the server silently, and only
+ *   `dashboard open` opens the browser. No start at setup, no UI access.
+ *   `dashboard on|off|open` works even when the session is off.
  * - Phase 8: total memory-only `/compagnon off|on` — off silences every
  *   learning hook/tool/permission/builder path (status/dashboard stay), keeps
  *   the disk untouched, and cancels an active builder without a report.
@@ -50,6 +51,7 @@ import { fileURLToPath } from "node:url";
 import { Plugin, Skill } from "@opencode/plugin";
 
 import { compagnonDir, defaultConfig, loadConfig, updateConfig, type CompagnonConfig, type CompagnonMode } from "./config.ts";
+import { formatModelRef, parseModelRef } from "./model.ts";
 import { createGateState, MAX_SHIP_MINUTES, MUTATION_BUDGET, setEnabled, ship, type GateState } from "./gate.ts";
 import { isValidLevel, levelSpec, syncLevelMode } from "./dial.ts";
 import { gatePermissionReason } from "./permission-gate.ts";
@@ -188,13 +190,13 @@ export default Plugin.define({
       return state;
     };
 
-    // ---- Phase 7: explicit dashboard lifecycle (never started at setup) ----
+    // ---- Phase 7: dashboard lifecycle (never started at setup) ----
+    // The first lesson starts it silently; only `dashboard open` opens a browser.
     // config.dashboard is read once at setup; editing config.json needs /reload.
     const dashboard = createDashboardLifecycle({
       getDeckDir: compagnonDir,
       getPort: () => config.dashboard.port,
       getPage: readDashboardPage(PKG_DIR),
-      autoOpen: config.dashboard.autoOpen,
       openBrowser,
       notify: async (text, context) => {
         if (!context?.sessionID) return;
@@ -241,6 +243,7 @@ export default Plugin.define({
       vcs: ctx.vcs,
       cwd: ctx.location.directory,
       isOff,
+      resolveModel: () => parseModelRef(config.builderModel),
     });
     const lastQuestions = new Map<string, string>();
     approval.onApproval((sid, step) => {
@@ -377,6 +380,49 @@ export default Plugin.define({
                 );
                 return;
               }
+              if (sub === "model") {
+                const raw = (args[1] ?? "").trim();
+                if (raw === "") {
+                  await reply("compagnon model: usage — /compagnon model <provider/model[#variant]|inherit>.");
+                  return;
+                }
+                const value = raw.toLowerCase() === "inherit" ? "" : raw;
+                if (value !== "") {
+                  const ref = parseModelRef(value);
+                  if (ref === null) {
+                    await reply("compagnon model: invalid reference — use provider/model[#variant].");
+                    return;
+                  }
+                  const models = (ctx as unknown as {
+                    model?: { get?: (providerID: string, modelID: string) => { variants?: readonly string[] } | undefined };
+                  }).model;
+                  if (typeof models?.get === "function") {
+                    const info = models.get(ref.providerID, ref.id);
+                    if (!info) {
+                      await reply(`compagnon model: not available — ${formatModelRef(ref)}.`);
+                      return;
+                    }
+                    const variants = Array.isArray(info.variants) ? info.variants : [];
+                    if (ref.variant !== undefined && variants.length > 0 && !variants.includes(ref.variant)) {
+                      await reply(`compagnon model: unknown variant — ${formatModelRef(ref)}.`);
+                      return;
+                    }
+                  }
+                }
+                const old = config.builderModel;
+                config.builderModel = value;
+                if (!updateConfig({ builderModel: config.builderModel })) {
+                  config.builderModel = old;
+                  await reply("compagnon model: not saved.");
+                  return;
+                }
+                await reply(
+                  value === ""
+                    ? "compagnon model: builder inherits the parent model."
+                    : `compagnon model: builder ${value}.`,
+                );
+                return;
+              }
               if (sub === "level") {
                 const raw = args[1] ?? "";
                 const level = Number(raw);
@@ -436,6 +482,7 @@ export default Plugin.define({
                   `${offPrefix}compagnon: gate ${gate.enabled ? "on" : "off"}, budget ${gate.budget}/${MUTATION_BUDGET}, ship ${shipLeft}; ` +
                     `dashboard ${dashText}; ` +
                     `state ${stateDir?.dir ?? "none"} (${active ? "active" : "inactive"}), pending ${pending ? "yes (pending decision)" : "no"}; ` +
+                    `builder model ${config.builderModel || "parent"}; ` +
                     `mode ${config.mode}, level ${config.level} (${levelSpec(config.level).name}).`,
                 );
                 return;
@@ -443,7 +490,7 @@ export default Plugin.define({
               if (sub === "dashboard") {
                 const value = (args[1] ?? "").toLowerCase();
                 if (value === "on") {
-                  // start notifies "Dashboard: url" or "Dashboard unavailable."
+                  // start notifies "Dashboard: url" or "Dashboard unavailable." (no browser)
                   await dashboard.start({
                     sessionID,
                     delivery: delivery ?? undefined,
@@ -458,7 +505,15 @@ export default Plugin.define({
                   );
                   return;
                 }
-                await reply("compagnon dashboard: usage — /compagnon dashboard on|off.");
+                if (value === "open") {
+                  const url = await dashboard.open({
+                    sessionID,
+                    delivery: delivery ?? undefined,
+                  });
+                  await reply(url ? `Dashboard opened: ${url}` : "Dashboard unavailable.");
+                  return;
+                }
+                await reply("compagnon dashboard: usage — /compagnon dashboard on|off|open.");
                 return;
               }
               if (sub === "pause" || sub === "resume") {
@@ -592,8 +647,12 @@ export default Plugin.define({
 
     // ---- Phase 3: learning tools (warn-only; no-op bodies when off) ----
     try {
-      await registerLearningTools(ctx.tool, isOff, ctx.location.directory, (sid) =>
-        builder.isBuilderSession(sid),
+      await registerLearningTools(
+        ctx.tool,
+        isOff,
+        ctx.location.directory,
+        (sid) => builder.isBuilderSession(sid),
+        (sid) => dashboard.start({ sessionID: sid }, { notify: false }),
       );
     } catch (error) {
       console.warn("[compagnon] tool registration failed:", error);

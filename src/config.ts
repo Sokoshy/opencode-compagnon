@@ -21,10 +21,8 @@ export const CONFIG_FILE_NAME = "config.json";
 
 export type CompagnonGate = "on" | "off";
 export type CompagnonMode = "sidecar" | "inline" | "light" | "off";
-export type CompagnonBuilder = "auto" | "hc" | "subagent";
 
 export interface CompagnonDashboardConfig {
-  autoOpen: boolean;
   port: number;
 }
 
@@ -35,8 +33,8 @@ export interface CompagnonConfig {
   gate: CompagnonGate;
   /** Where teaching happens: sidecar chat, inline, light, off. */
   mode: CompagnonMode;
-  /** Who runs implementation steps. */
-  builder: CompagnonBuilder;
+  /** Builder model as `provider/model[#variant]`; empty inherits the parent. */
+  builderModel: string;
   /** Local dashboard behaviour. */
   dashboard: CompagnonDashboardConfig;
 }
@@ -48,7 +46,6 @@ export const DEFAULT_PORT = 4747;
 
 const GATES: readonly CompagnonGate[] = ["on", "off"];
 const MODES: readonly CompagnonMode[] = ["sidecar", "inline", "light", "off"];
-const BUILDERS: readonly CompagnonBuilder[] = ["auto", "hc", "subagent"];
 
 /** `~/.compagnon` (dirname only; the directory may not exist yet). */
 export function compagnonDir(): string {
@@ -66,8 +63,8 @@ export function defaultConfig(): CompagnonConfig {
     level: DEFAULT_LEVEL,
     gate: "off",
     mode: "sidecar",
-    builder: "auto",
-    dashboard: { autoOpen: true, port: DEFAULT_PORT },
+    builderModel: "",
+    dashboard: { port: DEFAULT_PORT },
   };
 }
 
@@ -87,10 +84,6 @@ function pickInt(value: unknown, min: number, max: number, fallback: number): nu
   return value >= min && value <= max ? value : fallback;
 }
 
-function pickBoolean(value: unknown, fallback: boolean): boolean {
-  return typeof value === "boolean" ? value : fallback;
-}
-
 /**
  * Merge unknown JSON into a valid config, field by field, over the defaults:
  * a missing, mistyped or out-of-range field keeps its default rather than
@@ -104,9 +97,8 @@ export function normalizeConfig(raw: unknown): CompagnonConfig {
     level: pickInt(raw.level, LEVEL_MIN, LEVEL_MAX, defaults.level),
     gate: pickEnum<CompagnonGate>(raw.gate, GATES, defaults.gate),
     mode: pickEnum<CompagnonMode>(raw.mode, MODES, defaults.mode),
-    builder: pickEnum<CompagnonBuilder>(raw.builder, BUILDERS, defaults.builder),
+    builderModel: typeof raw.builderModel === "string" ? raw.builderModel.trim() : defaults.builderModel,
     dashboard: {
-      autoOpen: pickBoolean(dashboard.autoOpen, defaults.dashboard.autoOpen),
       port: pickInt(dashboard.port, 1, 65535, defaults.dashboard.port),
     },
   };

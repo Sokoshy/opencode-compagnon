@@ -1,5 +1,8 @@
 /**
- * Phase 7 — explicit dashboard lifecycle (fake `createDashboard`, no port).
+ * Phase 7 — dashboard lifecycle (fake `createDashboard`, no port).
+ *
+ * The server may start automatically; the browser opens only through
+ * `lifecycle.open()` (the `/compagnon dashboard open` command).
  */
 
 import test from "node:test";
@@ -24,7 +27,6 @@ function tmp(prefix: string): string {
 
 interface SetupOptions {
   start?: () => Promise<string | null>;
-  autoOpen?: boolean;
   owned?: boolean;
   notifyThrows?: boolean;
   openThrows?: boolean;
@@ -59,7 +61,6 @@ function setup(options: SetupOptions = {}) {
     getDeckDir: () => "/deck",
     getPort: () => 4747,
     getPage: "<html>test</html>",
-    autoOpen: options.autoOpen ?? true,
     openBrowser: (url) => {
       calls.opened.push(url);
       if (options.openThrows) throw new Error("no browser");
@@ -99,7 +100,7 @@ test("readDashboardPage: cached once, fallback on missing, cleanup clears cache"
   assert.doesNotThrow(() => readDashboardPage(undefined as unknown as string));
 });
 
-test("lifecycle: no start at construction; start notifies and opens when stopped", async () => {
+test("lifecycle: no start at construction; start notifies and never opens a browser", async () => {
   const { lifecycle, calls } = setup();
   assert.equal(calls.start, 0);
   assert.equal(calls.create, 1);
@@ -110,19 +111,31 @@ test("lifecycle: no start at construction; start notifies and opens when stopped
   assert.equal(calls.start, 1);
   assert.deepEqual(calls.notify, [`Dashboard: ${URL}`]);
   assert.deepEqual(calls.contexts, [{ sessionID: "s1", delivery: "queue" }]);
-  assert.deepEqual(calls.opened, [URL]);
+  assert.deepEqual(calls.opened, []);
   assert.equal(lifecycle.url(), URL);
 });
 
-test("lifecycle: repeated on keeps the same URL and does not reopen the browser", async () => {
+test("lifecycle: repeated start keeps the same URL and never opens the browser", async () => {
   const { lifecycle, calls } = setup();
   await lifecycle.start();
   await lifecycle.start();
   assert.equal(calls.start, 2);
   assert.deepEqual(calls.notify, [`Dashboard: ${URL}`, `Dashboard: ${URL}`]);
-  assert.deepEqual(calls.opened, [URL]);
+  assert.deepEqual(calls.opened, []);
   assert.equal(lifecycle.url(), URL);
   assert.equal(lifecycle.owned(), true);
+});
+
+test("lifecycle: open starts if needed and opens the system browser", async () => {
+  const { lifecycle, calls } = setup();
+  assert.equal(await lifecycle.open(), URL);
+  assert.equal(calls.start, 1);
+  assert.deepEqual(calls.opened, [URL]);
+  assert.deepEqual(calls.notify, [], "open is a command reply, not a lifecycle notification");
+
+  await lifecycle.open();
+  assert.equal(calls.start, 2);
+  assert.deepEqual(calls.opened, [URL, URL], "each explicit open reopens the browser");
 });
 
 test("lifecycle: a reused server is reported detached, stop does not claim ownership", async () => {
@@ -137,40 +150,33 @@ test("lifecycle: a reused server is reported detached, stop does not claim owner
   assert.equal(lifecycle.url(), null);
 });
 
-test("lifecycle: autoOpen false never opens; stop is idempotent; start after stop reopens", async () => {
-  const { lifecycle, calls } = setup({ autoOpen: false });
+test("lifecycle: stop is idempotent; start after stop does not open; open does", async () => {
+  const { lifecycle, calls } = setup();
   await lifecycle.start();
-  assert.deepEqual(calls.opened, []);
-
   lifecycle.stop();
   lifecycle.stop();
   assert.equal(calls.stop, 2);
   assert.equal(lifecycle.url(), null);
 
-  // autoOpen stays false, so even a fresh start does not open
   await lifecycle.start();
   assert.deepEqual(calls.opened, []);
-
-  const opened = setup();
-  await opened.lifecycle.start();
-  opened.lifecycle.stop();
-  await opened.lifecycle.start();
-  assert.deepEqual(opened.calls.opened, [URL, URL]);
+  await lifecycle.open();
+  assert.deepEqual(calls.opened, [URL]);
 });
 
-test("lifecycle: start null notifies unavailable; notify/open errors never throw", async () => {
+test("lifecycle: unavailable/errors are swallowed; open returns null and never throws", async () => {
   const missing = setup({ start: async () => null });
   assert.equal(await missing.lifecycle.start(), null);
   assert.deepEqual(missing.calls.notify, ["Dashboard unavailable."]);
+  assert.equal(await missing.lifecycle.open(), null);
   assert.deepEqual(missing.calls.opened, []);
-  assert.equal(missing.lifecycle.url(), null);
 
   const notifyFail = setup({ notifyThrows: true });
   assert.equal(await notifyFail.lifecycle.start(), URL);
-  assert.deepEqual(notifyFail.calls.opened, [URL]);
+  assert.deepEqual(notifyFail.calls.opened, []);
 
   const openFail = setup({ openThrows: true });
-  assert.equal(await openFail.lifecycle.start(), URL);
+  assert.equal(await openFail.lifecycle.open(), URL, "the URL is still returned when xdg-open fails");
 
   const startFail = setup({
     start: async () => {
@@ -179,6 +185,7 @@ test("lifecycle: start null notifies unavailable; notify/open errors never throw
   });
   assert.equal(await startFail.lifecycle.start(), null);
   assert.deepEqual(startFail.calls.notify, ["Dashboard unavailable."]);
+  assert.equal(await startFail.lifecycle.open(), null);
 });
 
 test("lifecycle: create failure is a no-op start with unavailable notification", async () => {
@@ -186,9 +193,18 @@ test("lifecycle: create failure is a no-op start with unavailable notification",
   assert.equal(calls.create, 1);
   assert.equal(await lifecycle.start(), null);
   assert.deepEqual(calls.notify, ["Dashboard unavailable."]);
+  assert.equal(await lifecycle.open(), null);
   assert.equal(calls.start, 0);
   assert.doesNotThrow(() => lifecycle.stop());
   assert.doesNotThrow(() => lifecycle.cleanup());
+});
+
+test("lifecycle: silent auto-start never notifies or opens", async () => {
+  const { lifecycle, calls } = setup();
+  assert.equal(await lifecycle.start({ sessionID: "s1" }, { notify: false }), URL);
+  assert.equal(calls.start, 1);
+  assert.deepEqual(calls.notify, []);
+  assert.deepEqual(calls.opened, []);
 });
 
 test("lifecycle: cleanup stops and clears the page cache", async () => {

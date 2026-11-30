@@ -575,7 +575,7 @@ Un checkpoint d'implémentation approuvé est délégué au sous-agent interne
 `compagnon-builder` :
 
 - une session enfant ;
-- le modèle du parent est hérité ;
+- le modèle configuré (`builderModel`) ou, à défaut, celui du parent ;
 - un seul prompt ;
 - attente de fin ;
 - lecture du contexte enfant ;
@@ -587,8 +587,8 @@ Aucun processus externe, aucun `hc`/`herdr`, aucun mode inline, aucun
 `child_process`/`spawn`, aucune commande `/compagnon builder`. Le test
 `tests/builder.test.ts` vérifie l'absence de `node:child_process`, `spawn`,
 `exec`, `hc`, `ctx.shell` et de la sous-commande `builder` dans `builder.ts` et
-`index.ts`. Le champ `config.builder` existe dans le schéma mais n'est jamais
-lu : le builder est toujours le sous-agent natif.
+`index.ts`. Le champ `builderModel` choisit le modèle du builder ; il ne change
+pas le mécanisme : le builder est toujours le sous-agent natif.
 
 ### 8.2 Agent `compagnon-builder`
 
@@ -870,13 +870,13 @@ une limite documentée.
 | Agent builder upsert | ✅ | probe runtime + test agent existant |
 | Agent `mode: "subagent"` + prompt embarqué | ✅ | `registerBuilderAgent` |
 | `subagent:* deny` ajouté | ✅ | `registerBuilderAgent` |
-| Modèle parent hérité, jamais imposé à l'agent | ✅ | `session.get` → `create`/`switchModel` |
+| Modèle configuré ou parent, jamais imposé à l'agent | ✅ | `builderModel` → `create`/`switchModel` |
 | Diff depuis une baseline | ✅ | `diffSince`, tests builder |
 | Un seul run par parent | ✅ | `activeBuilders` |
 | `cancel` interrompt/retire sans rapport | ✅ | test cancel |
 | `session.deleted` nettoie enfant et parent | ✅ | tests builder/plugin |
 | Cleanup idempotent | ✅ | test cleanup |
-| Aucun hc/herdr/inline/subprocess/`/compagnon builder` | ✅ | scan source ; `config.builder` ignoré |
+| Aucun hc/herdr/inline/subprocess/`/compagnon builder` | ✅ | scan source ; `builderModel` ne change que le modèle |
 | Scripts shebang directs couverts | ❌ | limite connue |
 | Pré-exemption shell identique à `decide` | ✅ | `bashExemptWithoutBudget` partagé |
 | Message de deny sans secret | ⚠️ | 200 chars de commande inclus |

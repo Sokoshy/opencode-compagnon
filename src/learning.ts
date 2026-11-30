@@ -76,6 +76,15 @@ function safe(fn: () => ToolResult): ToolResult {
   }
 }
 
+async function safeAsync(fn: () => Promise<ToolResult>): Promise<ToolResult> {
+  try {
+    return await fn();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return textResult(message); // doux; no `isError`, no `details`, no throw
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Input normalization (souple)
 // ---------------------------------------------------------------------------
@@ -192,6 +201,7 @@ export async function registerLearningTools(
   isOff: (sid: string) => boolean,
   directory: string,
   isDenied?: (sid: string) => boolean,
+  ensureDashboard?: (sid: string) => Promise<string | null> | string | null,
 ): Promise<void> {
   const DECK_DIR = compagnonDir(); // `DECK_DIR`
   const projectDir = typeof directory === "string" ? directory : "";
@@ -220,7 +230,7 @@ export async function registerLearningTools(
         `guidelines→description/system. `,
       input: LESSON_INPUT,
       execute: async (input, context): Promise<ToolResult> =>
-        safe(() => {
+        safeAsync(async () => {
           if (offNoop(context.sessionID)) return textResult("compagnon off for this session."); // no-op off
           const i = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
           const action = asString(i.action);
@@ -235,9 +245,20 @@ export async function registerLearningTools(
               },
               projectDir, // `ctx.location.directory`; `createLesson(DECK_DIR,{...},ctx.location.directory)`
             );
+            let dashboardUrl: string | null = null;
+            try {
+              dashboardUrl = (await ensureDashboard?.(context.sessionID)) ?? null;
+            } catch {
+              dashboardUrl = null; // the lesson exists; the dashboard is best effort
+            }
             return textResult(
               `Lesson ready (${lesson.id}): ${lesson.title}`,
-              { lesson_id: lesson.id, title: lesson.title, project: lesson.project },
+              {
+                lesson_id: lesson.id,
+                title: lesson.title,
+                project: lesson.project,
+                ...(dashboardUrl ? { dashboard: dashboardUrl } : {}),
+              },
             );
           }
           if (action === "complete") {

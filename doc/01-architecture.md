@@ -9,7 +9,7 @@ Sources lues : `package.json`, tous les fichiers `src/*.ts`, `tests/*.test.ts` e
 `compagnon` est un **plugin OpenCode V2 côté serveur**, chargé dans le processus OpenCode. Ce n'est pas une application graphique et ce n'est pas un package multi-cibles.
 
 - `package.json` n'expose qu'une seule entrée : `"."` → `./src/index.ts`.
-- Le package n'expose pas `./tui`, `./rpc` ni `./gui`, et ne dépend d'aucun paquet d'interface. La seule surface réseau est le dashboard HTTP loopback, démarré uniquement par `/compagnon dashboard on`.
+- Le package n'expose pas `./tui`, `./rpc` ni `./gui`, et ne dépend d'aucun paquet d'interface. La seule surface réseau est le dashboard HTTP loopback, démarré automatiquement à la première leçon ou par `/compagnon dashboard on` ; le navigateur ne s'ouvre que sur `/compagnon dashboard open`.
 - Le plugin n'accède jamais à `ctx.ui` ; les notifications de commande passent par `ctx.session.prompt`, et les messages synthétiques par `ctx.session.synthetic` dans trois cas limités : rappel de cartes dues, rapport du builder, ré-invitation après `/compagnon resume`.
 - Le code est chargé par `Plugin.define({ id: "compagnon", setup })` ; `setup` enregistre des transformations, des hooks, des outils et des abonnements d'événements, puis retourne une fonction de nettoyage.
 
@@ -36,9 +36,10 @@ Convention : **cœur** = aucun import runtime de `@opencode/plugin` (plusieurs �
 | `capture.ts` | Mutations d'un tour → activité, quiz vus, étape approuvée ; note de build ; fusion `## Build log`. | cœur |
 | `capture-glue.ts` | Buffer de mutations par session, flush de tour, extraction des quiz présentés, rappel des cartes dues. | glue interne |
 | `build-log.ts` | Ajout de la ligne mécanique sous `## Build log`, écriture atomique, refus des symlinks/fichiers invalides. | cœur (I/O) |
-| `builder.ts` | Agent `compagnon-builder`, session enfant, diff borné depuis une baseline, rapport DATA, annulation. | glue OpenCode |
+| `builder.ts` | Agent `compagnon-builder`, session enfant, modèle configuré ou hérité, diff borné depuis une baseline, rapport DATA, annulation. | glue OpenCode |
+| `model.ts` | Parse/format `provider/model[#variant]` ; aucune I/O. | cœur |
 | `dashboard-server.ts` | Serveur HTTP loopback et API JSON ; réutilisation par BUILD, verrou de démarrage, CSP. | cœur (serveur I/O) |
-| `dashboard-lifecycle.ts` | Cycle explicite `on/off`, page cachée, notification, ouverture navigateur. | glue interne |
+| `dashboard-lifecycle.ts` | Auto-start silencieux, `on/off/open`, page cachée, notification. | glue interne |
 | `deck.ts` | Deck global SM-2 : leçons, cartes, quiz, activité, réponses non rapportées, concepts, verrou inter-processus. | cœur |
 | `dial.ts` | Niveaux 0–5, cohérence niveau 0 ⇔ mode off, shape-check des corps au niveau ≥ 3. | cœur |
 | `config.ts` | Charge, normalise et sauvegarde atomiquement `~/.compagnon/config.json`. | cœur |
@@ -56,15 +57,15 @@ Ordre réel des enregistrements dans `src/index.ts` :
 | # | Section | Ce qui est créé / enregistré |
 |---|---|---|
 | 1 | Config + gate | `loadConfig()` (repli sur `defaultConfig()`), `gateStates = new Map<string, GateState>()`, `gateFor(sid)` qui crée un état **off** par session. Le gate n'est jamais lu depuis `config.gate`. |
-| 2 | Dashboard | `createDashboardLifecycle(...)` : le serveur est construit, aucun `listen` au setup ; la page est lue une fois et mise en cache. |
+| 2 | Dashboard | `createDashboardLifecycle(...)` : le serveur est construit, aucun `listen` au setup ; la page est lue une fois et mise en cache. Le premier `compagnon_lesson create` le démarre silencieusement. |
 | 3 | Approbation | `createQuestionApproval(isOff, gateFor)` ; `formAbort` ; `questionForms` (Map form id → session/tool/question). |
-| 4 | Builder | `createBuilder({ session, vcs, cwd, isOff })`, `lastQuestions`, listener `approval.onApproval(...)` → `builder.run(sid, step)` si la session n'est ni off ni builder. |
+| 4 | Builder | `createBuilder({ session, vcs, cwd, isOff, resolveModel })`, `lastQuestions`, listener `approval.onApproval(...)` → `builder.run(sid, step)` si la session n'est ni off ni builder. |
 | 5 | Buffers | `phase5Abort`, `phase6Abort`, `turnBuffer`, `dueReminder`. Tout est en mémoire. |
 | 6 | Skills | `ctx.skill.transform` ajoute `compagnon` et `compagnon-review` (`autoinvoke: false`) ; `QUESTION_SKILL_GUIDELINES` est ajouté à la description et au contenu de `compagnon`. |
 | 7 | Agent builder | `ctx.agent.transform` (si disponible) appelle `registerBuilderAgent` : upsert `compagnon-builder`, mode `subagent`, prompt, `subagent/* = deny`. |
-| 8 | Commande | `ctx.command.transform` enregistre `/compagnon` toujours, avec `learn`, `gate`, `ship`, `level`, `mode`, `status`, `dashboard`, `pause`, `resume`, `reset`, `off`, `on`. |
+| 8 | Commande | `ctx.command.transform` enregistre `/compagnon` toujours, avec `learn`, `gate`, `ship`, `level`, `mode`, `model`, `status`, `dashboard on|off|open`, `pause`, `resume`, `reset`, `off`, `on`. |
 | 9 | Permission | `ctx.permission.hook("evaluate", ...)` appelle `gatePermissionReason(gateFor(event.sessionID), event, ...)` et ne pose `deny` que sur raison explicite. |
-| 10 | Outils | `registerLearningTools(ctx.tool, isOff, ctx.location.directory, builder.isBuilderSession)`. |
+| 10 | Outils | `registerLearningTools(ctx.tool, isOff, ctx.location.directory, builder.isBuilderSession, ensureDashboard)`. |
 | 11 | Hooks session | `ctx.session.hook("context", ...)` (rapport dashboard + restauration + consignes), puis `ctx.session.hook("compaction", ...)`. Pas de hook `prompt`. |
 | 12 | `execute.after` | **Deux hooks distincts** : approbation `question`, puis capture des résultats d'outils complétés. |
 | 13 | Événements | `form.created`/`form.replied`/`form.cancelled` ; `session.step.ended`/`session.execution.succeeded` ; `session.idle` ; `session.deleted`. Chaque flux est consommé en boucle asynchrone avec un `AbortSignal`. |
@@ -138,7 +139,7 @@ Quand `form.created` porte le même `tool.id` que le CallID de `execute.after`, 
 - **sans listener**, appelle `approveStep(gateFor(sid))` et donne un budget de `MUTATION_BUDGET = 10` au parent ;
 - **avec listener** — le cas normal — ne touche pas au budget du parent : il lance `builder.run(sid, step)`. Le budget du parent reste à 0 et le gate reste armé ; c'est le builder qui écrit.
 
-Le builder crée une session enfant avec `parentID`, l'agent `compagnon-builder`, le modèle du parent et `location.directory = cwd`, bascule explicitement agent/modèle, lit une **baseline** du working tree, envoie l'étape, attend, lit le contexte de l'enfant, relit le diff, ne garde que les fichiers dont la signature a changé depuis la baseline, retire l'enfant puis publie un rapport `session.synthetic` sur le parent. Le rapport est **DATA, jamais instructions**. En cas d'échec, le rapport demande de re-présenter le checkpoint ; en cas d'annulation (`off`), aucun rapport n'est publié.
+Le builder crée une session enfant avec `parentID`, l'agent `compagnon-builder`, le modèle configuré (`builderModel`) ou celui du parent, et `location.directory = cwd`, bascule explicitement agent/modèle, lit une **baseline** du working tree, envoie l'étape, attend, lit le contexte de l'enfant, relit le diff, ne garde que les fichiers dont la signature a changé depuis la baseline, retire l'enfant puis publie un rapport `session.synthetic` sur le parent. Le rapport est **DATA, jamais instructions**. En cas d'échec, le rapport demande de re-présenter le checkpoint ; en cas d'annulation (`off`), aucun rapport n'est publié.
 
 ### 4.5 Permission → gate par session
 
@@ -189,7 +190,9 @@ Les événements `form.*`, `session.step.ended`, `session.execution.succeeded`, 
   permission.evaluate ──► permission-gate ──► gate.decide (état de la session)
         └─► deny uniquement (jamais allow)
 
-  /compagnon dashboard on ──► dashboard-lifecycle ──► serveur 127.0.0.1
+  compagnon_lesson create ──► dashboard-lifecycle ──► serveur 127.0.0.1 (silencieux)
+  /compagnon dashboard open ──► openBrowser(url)
+  /compagnon dashboard on|off|open ──► start/stop serveur, open navigateur
 ```
 
 ## 5. Mapping pi → OpenCode réellement utilisé
@@ -229,7 +232,7 @@ Les événements `form.*`, `session.step.ended`, `session.execution.succeeded`, 
 
 - `offSessions` est un `Set<string>` local au setup, sans persistance.
 - `/compagnon off` : ajoute la session au Set ; vide le buffer ; supprime la dernière question, l'état de gate de la session, les approvals et les formulaires suivis ; annule un builder actif sans rapport.
-- En off, les hooks d'apprentissage, les outils, la permission et le builder sont neutralisés. Restent disponibles : `status`, `dashboard on|off`, `on`, et la commande vide.
+- En off, les hooks d'apprentissage, les outils, la permission et le builder sont neutralisés. Restent disponibles : `status`, `dashboard on|off|open`, `on`, et la commande vide.
 - Off ne modifie ni `.compagnon/` ni `~/.compagnon/` ; il n'arrête pas un dashboard déjà démarré.
 - Le cleanup vide `offSessions`.
 
@@ -255,7 +258,7 @@ Il n'y a ni copie ni cache. Une approbation et une décision de permission dans 
 
 - `builder.isBuilderSession(sid)` est vérifié en tête de chaque hook d'apprentissage, des abonnements et de `permission-gate.ts`.
 - Une session builder ne déclenche ni capture, ni restauration, ni rappel ; le gate de permission l'ignore.
-- Le builder est un enfant `compagnon-builder` avec le modèle du parent s'il est présent ; l'agent est configuré avec `subagent/* = deny`.
+- Le builder est un enfant `compagnon-builder` avec `builderModel` s'il est configuré, sinon le modèle du parent ; l'agent est configuré avec `subagent/* = deny`.
 - En production, le listener d'approbation est toujours présent : le parent ne reçoit pas de budget de 10, il reste à 0. Le fallback `approveStep` n'existe que pour les appelants sans listener (tests, usage direct du contrôleur).
 - L'enfant est retiré dans le `finally` du run ; une suppression de session parent ou enfant nettoie les maps correspondantes.
 

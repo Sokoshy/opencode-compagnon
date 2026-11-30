@@ -13,6 +13,8 @@
 
 import type { Plugin } from "@opencode/plugin";
 
+import type { ModelRef } from "./model.ts";
+
 export const BUILDER_AGENT_ID = "compagnon-builder";
 
 export const BUILDER_PROMPT = `# compagnon-builder — system prompt of the compagnon builder
@@ -175,13 +177,15 @@ export function extractBuilderText(messages: unknown): string {
 // Builder controller
 // ---------------------------------------------------------------------------
 
-export type BuilderModel = { id: string; providerID: string; variant?: string };
+export type BuilderModel = ModelRef;
 
 export interface BuilderDeps {
   session: Plugin.Context["session"];
   vcs: Plugin.Context["vcs"];
   cwd: string;
   isOff?: (sid: string) => boolean;
+  /** Configured builder model; absent/empty inherits the parent model. */
+  resolveModel?: () => BuilderModel | null;
 }
 
 export interface BuilderState {
@@ -357,7 +361,13 @@ async function runWithState(
 
     try {
       const parent = await deps.session.get({ sessionID: sid });
-      const model = parent?.model;
+      let configured: BuilderModel | null = null;
+      try {
+        configured = deps.resolveModel?.() ?? null;
+      } catch {
+        configured = null;
+      }
+      const model = configured ?? parent?.model;
       const child = await deps.session.create({
         parentID: sid,
         agent: BUILDER_AGENT_ID,

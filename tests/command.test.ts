@@ -20,6 +20,7 @@ mock.module("node:os", () => ({
 
 // Phase 7: never bind a real port / launch a browser from command tests.
 let dashboardStartCalls = 0;
+let dashboardOpenCalls = 0;
 mock.module(path.resolve(import.meta.dirname, "../src/dashboard-server.ts"), () => ({
   createDashboard: () => {
     let current: string | null = null;
@@ -36,7 +37,10 @@ mock.module(path.resolve(import.meta.dirname, "../src/dashboard-server.ts"), () 
       viewerActive: async () => false,
     };
   },
-  openBrowser: () => true,
+  openBrowser: () => {
+    dashboardOpenCalls += 1;
+    return true;
+  },
 }));
 
 const { default: plugin } = await import("../src/index.ts");
@@ -76,6 +80,12 @@ function makeCtx(directory: string) {
 
   const ctx = {
     location: { directory },
+    model: {
+      get: (providerID: string, modelID: string) =>
+        providerID === "mistral" && modelID === "mistral-large-4"
+          ? { id: modelID, providerID, variants: ["low", "medium", "high"] }
+          : undefined,
+    },
     permission: {
       hook: async () => ({ dispose: async () => {} }),
     },
@@ -219,9 +229,12 @@ test("/compagnon status reports gate/state/pending and session off; off/on are m
     assert.match(outputText(skipped), /off/i);
 
     await run(command, "s1", "on");
+    const startsBeforeLesson = dashboardStartCalls;
     const created = await lesson.execute({ action: "create", title: "Back on" }, { sessionID: "s1" });
     assert.match(outputText(created), /Lesson ready/);
     assert.deepEqual(created.metadata?.title, "Back on");
+    assert.equal(dashboardStartCalls, startsBeforeLesson + 1, "first lesson silently starts the server");
+    assert.match(String(created.metadata?.dashboard ?? ""), /^http:\/\/127\.0\.0\.1:4747\//);
   });
 });
 
@@ -259,6 +272,38 @@ test("/compagnon gate and ship are per session; other sessions stay untouched", 
   });
 });
 
+test("/compagnon model sets, validates and inherits the builder model", async () => {
+  await withSandbox(async (project) => {
+    const { ctx, commands, prompts } = makeCtx(project);
+    await plugin.setup(ctx);
+    const command = commandNamed(commands);
+
+    await run(command, "s1", "model mistral/mistral-large-4#high");
+    assert.match(prompts.at(-1)?.text ?? "", /builder mistral\/mistral-large-4#high/);
+
+    await run(command, "s1", "status");
+    assert.match(prompts.at(-1)?.text ?? "", /builder model mistral\/mistral-large-4#high/);
+
+    await run(command, "s1", "model mistral/missing");
+    assert.match(prompts.at(-1)?.text ?? "", /not available/);
+
+    await run(command, "s1", "model mistral/mistral-large-4#nope");
+    assert.match(prompts.at(-1)?.text ?? "", /unknown variant/);
+
+    await run(command, "s1", "model invalid");
+    assert.match(prompts.at(-1)?.text ?? "", /invalid reference/);
+
+    await run(command, "s1", "model");
+    assert.match(prompts.at(-1)?.text ?? "", /usage/);
+
+    await run(command, "s1", "model inherit");
+    assert.match(prompts.at(-1)?.text ?? "", /inherits the parent/);
+
+    await run(command, "s1", "status");
+    assert.match(prompts.at(-1)?.text ?? "", /builder model parent/);
+  });
+});
+
 test("/compagnon level/mode report a failed save and restore the old config", async () => {
   await withSandbox(async (project) => {
     const { ctx, commands, prompts } = makeCtx(project);
@@ -272,6 +317,9 @@ test("/compagnon level/mode report a failed save and restore the old config", as
     assert.doesNotMatch(prompts.at(-1)?.text ?? "", /level 4/);
 
     await run(command, "s1", "mode light");
+    assert.match(prompts.at(-1)?.text ?? "", /not saved/);
+
+    await run(command, "s1", "model mistral/mistral-large-4");
     assert.match(prompts.at(-1)?.text ?? "", /not saved/);
 
     await run(command, "s1", "status");
@@ -309,18 +357,25 @@ test("/compagnon stays registered off; dashboard/status work, learning commands 
     }
     assert.equal(prompts.length, 0);
 
-    // Dashboard remains available while the session is off.
+    // Dashboard remains available while the session is off. `on` starts the
+    // server but never opens a browser; `open` is the only browser path.
     await run(command, "s1", "dashboard on");
     assert.equal(dashboardStartCalls, startsAtSetup + 1);
+    assert.equal(dashboardOpenCalls, 0);
     assert.equal(prompts.length, 1);
     assert.match(prompts.at(-1)?.text ?? "", /Dashboard: http:\/\/127\.0\.0\.1:4747\//);
 
-    await run(command, "s1", "dashboard off");
+    await run(command, "s1", "dashboard open");
+    assert.equal(dashboardOpenCalls, 1);
     assert.equal(prompts.length, 2);
+    assert.match(prompts.at(-1)?.text ?? "", /Dashboard opened: http:\/\/127\.0\.0\.1:4747\//);
+
+    await run(command, "s1", "dashboard off");
+    assert.equal(prompts.length, 3);
     assert.match(prompts.at(-1)?.text ?? "", /dashboard: stopped/i);
 
     await run(command, "s1", "dashboard");
-    assert.equal(prompts.length, 3);
+    assert.equal(prompts.length, 4);
     assert.match(prompts.at(-1)?.text ?? "", /dashboard: usage/i);
 
     // `on` restores settings commands.
@@ -328,7 +383,7 @@ test("/compagnon stays registered off; dashboard/status work, learning commands 
     for (const text of ["gate on", "level 3", "mode light", "ship"]) {
       await assert.doesNotReject(run(command, "s1", text));
     }
-    assert.equal(prompts.length, 7);
+    assert.equal(prompts.length, 8);
 
     await assert.doesNotReject(command.execute({}));
     await assert.doesNotReject(

@@ -92,11 +92,12 @@ Au `setup`, le plugin :
 - enregistre l'agent `compagnon-builder` ;
 - enregistre les outils `compagnon_lesson`, `compagnon_items`,
   `compagnon_answer` et les hooks d'apprentissage ;
-- **ne démarre pas** le dashboard et initialise le gate **off**, en mémoire,
+- ne démarre pas le dashboard au setup ; il démarre silencieusement à la
+  première `compagnon_lesson create`, et initialise le gate **off**, en mémoire,
   par session.
 
-`config.dashboard` est lu une seule fois au `setup` : changer le port ou
-`autoOpen` dans `~/.compagnon/config.json` nécessite un reload. `config.gate`
+`config.dashboard` est lu une seule fois au `setup` : changer le port dans
+`~/.compagnon/config.json` nécessite un reload. `config.gate`
 n'alimente jamais l'état du gate.
 
 ## 3. Commandes de base
@@ -111,7 +112,7 @@ cd /home/sokoslay/Documents/Projects/Opencode/Plugins/compagnon
 |---|---|---|
 | `bun install` | installe le SDK et les dépendances de développement | `node_modules/` créé ou à jour |
 | `bun run typecheck` | `tsc --noEmit` sur `src/` et `tests/` | code de sortie `0`, aucune erreur |
-| `bun test` | exécute toute la suite | `319 pass`, `0 fail`, `16 files` |
+| `bun test` | exécute toute la suite | `327 pass`, `0 fail`, `17 files` |
 | `bun test tests/gate.test.ts` | exécute un seul fichier | passe selon le fichier ciblé |
 
 Résultat vérifié sur `fix/review-findings` :
@@ -124,12 +125,12 @@ $ tsc --noEmit
 $ bun test
 bun test v1.4.5 (a7733435c)
 
- 319 pass
+ 327 pass
  0 fail
-Ran 319 tests across 16 files. [1.59s]
+Ran 327 tests across 17 files. [1.59s]
 ```
 
-Le total de 319 correspond aux 319 tests répartis dans les 16 fichiers.
+Le total de 327 correspond aux 327 tests répartis dans les 17 fichiers.
 Le temps d'exécution dépend de la machine.
 
 ### Isolation des tests
@@ -251,15 +252,16 @@ simulé ou testent les modules purs directement.
 | `server.test.ts` | 11 | Serveur HTTP : UTF-8 coupé, POST avorté, anti-fuite, CSP/clickjacking, Host/Origin, traversée, corps > 1 Mo, `start()` concurrent, réutilisation same-BUILD, `stop()` pendant `start()`, BUILD page+deck/config. Ports éphémères. |
 | `question.test.ts` | 16 | Contrat exact : libellés, `FALLBACK_TEXT`, `form.created`/`form.replied`/`form.cancelled`, `execute.after`, `answers` natives, `approveOnce`, listener/fallback, flags par session, absence de `compagnon_question`. |
 | `tools.test.ts` | 7 | Outils Phase 3 : schémas JSON stricts, pipeline réel, erreurs douces, no-op off, guideline système. |
-| `command.test.ts` | 5 | `/compagnon` : `learn`, `status`, gate/ship par session, échec de sauvegarde level/mode, commande encore enregistrée off. |
+| `command.test.ts` | 6 | `/compagnon` : `learn`, `status`, gate/ship par session, `model`, échec de sauvegarde level/mode/model, commande encore enregistrée off. |
 | `permission-gate.test.ts` | 27 | Glue Phase 4 : mapping, extraction, multi-ressources, gate off/on par session, exemptions, budget, ship/expiration, off, shape-check avant budget (dont absence de texte), deny-only, `config.gate` jamais chargé, `status`. |
-| `builder.test.ts` | 25 | Builder Phase 6 : upsert, texte d'étape, diff borné et baseline, ordre create/switch/prompt/wait/context/diff/remove/report, échecs, annulation, cleanup, approbation → builder, bypass enfant, suppression de session. |
+| `builder.test.ts` | 27 | Builder Phase 6 : upsert, texte d'étape, diff borné et baseline, modèle configuré vs hérité, ordre create/switch/prompt/wait/context/diff/remove/report, échecs, annulation, cleanup, approbation → builder, bypass enfant, suppression de session. |
+| `model.test.ts` | 3 | `parseModelRef`/`formatModelRef` : provider/model, variantes, IDs avec `/`, références invalides, fallbacks. |
 | `capture-glue.test.ts` | 21 | Glue Phase 5 : canonicalisation, buffer par session, build log, `flushSession` + retry, rappel des cartes dues, vrais hooks `execute.after`, `step.ended`, `execution.succeeded`, `idle`, cleanup. |
-| `dashboard-lifecycle.test.ts` | 8 | Cycle Phase 7 : cache/fallback, aucun démarrage à la construction, `start` notifie et ouvre selon `autoOpen`, `on` répété, `detached`, `stop` idempotent, erreurs avalées, cleanup. |
+| `dashboard-lifecycle.test.ts` | 10 | Cycle Phase 7 : cache/fallback, aucun démarrage à la construction, `start` notifie sans navigateur, `open` démarre/ouvre, auto-start silencieux, `detached`, `stop` idempotent, erreurs avalées, cleanup. |
 | `off.test.ts` | 11 | Phase 8 : off silence tout, disque/reload intacts, annulation builder sans rapport, off avant approbation, suppression de session, `form.created`/clé unifiée, approbations non créditées entre sessions, location filter, gate par session. |
 | `coherence.test.ts` | 8 | Cohérence finale : format du rapport quiz, `takeUnreported` une seule fois dans `context`, livraison même profil inactif, off ne consomme rien, `setLearningModeLine`, pause/resume, reset par commande. |
 
-Total : **319 tests dans 16 fichiers**.
+Total : **327 tests dans 17 fichiers**.
 
 Conventions à respecter en ajoutant un test :
 
@@ -296,7 +298,7 @@ Conventions à respecter en ajoutant un test :
    bun test
    ```
 
-   Attendu : `319 pass`, `0 fail`, `16 files` tant que la suite n'a pas changé.
+   Attendu : `327 pass`, `0 fail`, `17 files` tant que la suite n'a pas changé.
 
 5. **Recharger** avec `/reload` ou l'appel API du §4. Un reload est nécessaire
    après toute modification de `src/index.ts` ou des modules importés au
@@ -385,8 +387,8 @@ chaque correctif et son test.
 - **Cleanup best-effort.** Les souscriptions sont interrompues et les buffers
   vidés, mais `session.remove`/`interrupt` ne sont pas attendus ; un échec peut
   laisser une session enfant orpheline.
-- **`config.builder` ignoré.** `auto|hc|subagent` est lu/validé mais le câblage
-  utilise toujours le builder subagent natif.
+- **`builderModel` optionnel.** `provider/model[#variant]` est lu à chaque run ;
+  vide ou invalide retombe sur le modèle du parent. Aucun reload n'est requis.
 - **Off mémoire seulement.** `/compagnon off` n'est pas persisté ; un restart ou
   un `/reload` remet la session en mode normal. Le off supprime l'état de gate
   de la session, donc un `on` ne réactive pas un gate précédemment armé.
@@ -403,7 +405,7 @@ chaque correctif et son test.
 - [ ] `bun install` ; vérifier la version résolue de `@opencode/plugin` et
       décider si un lockfile doit être versionné pour la reproductibilité.
 - [ ] `bun run typecheck` → code de sortie 0.
-- [ ] `bun test` → `319 pass`, `0 fail`, `16 files` (ou mettre à jour ce document
+- [ ] `bun test` → `327 pass`, `0 fail`, `17 files` (ou mettre à jour ce document
       et le total si la suite a changé).
 - [ ] Vérifier qu'aucun test n'a écrit dans le vrai `~/.compagnon/` (liste ou
       horodatage avant/après, ou exécution avec un `HOME` temporaire).

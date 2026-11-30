@@ -55,7 +55,7 @@ Conséquences :
 
 `config.json` :
 
-- défauts : `level: 1`, `gate: "off"`, `mode: "sidecar"`, `builder: "auto"`, `dashboard.autoOpen: true`, `dashboard.port: 4747` ;
+- défauts : `level: 1`, `gate: "off"`, `mode: "sidecar"`, `builderModel: ""`, `dashboard.port: 4747` ;
 - chargement tolérant : fichier absent, illisible, JSON invalide ou champ hors type/plage → défaut **champ par champ** ; un BOM UTF-8 est retiré ;
 - sauvegarde atomique : fichier temporaire voisin, `fsync`, `rename`, permissions `0600`, nettoyage du temporaire en cas d'échec ; `saveConfig` retourne `false` au lieu de lever ;
 - `config.gate` est inerte : il est recopié lors d'une sauvegarde complète mais n'alimente jamais l'état runtime du gate.
@@ -336,17 +336,19 @@ Il n'y a pas de `viewerActive()` dans cette version : l'activité d'un onglet n'
 
 ### 7.2 Cycle de vie explicite
 
-`createDashboardLifecycle` est construit au setup : la page est lue/cachée et `createDashboard` est appelé, mais **aucun `start()` n'a lieu au lancement**, à la création de session, ou dans un hook. Seule la commande démarre :
+`createDashboardLifecycle` est construit au setup : la page est lue/cachée et `createDashboard` est appelé, mais **aucun `start()` n'a lieu au lancement** ni à la création de session. Le premier `compagnon_lesson create` démarre le serveur silencieusement (`start({ notify: false })`, sans navigateur). Les commandes restent explicites :
 
 - `/compagnon dashboard on` : `lifecycle.start({ sessionID, delivery })` ;
+- `/compagnon dashboard open` : `lifecycle.open({ sessionID, delivery })` (démarre si besoin puis ouvre le navigateur) ;
 - `/compagnon dashboard off` : `lifecycle.stop()`, puis réponse `compagnon dashboard: stopped.` (+ mention `detached` si l'URL appartenait à une autre session) ;
 - `/compagnon dashboard` sans argument : rappel de l'usage.
 
 `start()` :
 
 - notifie via `ctx.session.prompt` (jamais `synthetic`) : `Dashboard: <url>`, `Dashboard: <url> (detached — owned by another session).` ou `Dashboard unavailable.` ;
-- si `autoOpen` est vrai et que l'URL a changé (ou qu'aucune URL n'existait), appelle `openBrowser` ; une répétition de `on` sur la même URL ne rouvre pas le navigateur ;
-- après un `off`, un nouveau `on` rouvre le navigateur (si `autoOpen`) et peut obtenir une autre URL si le port a été pris.
+- `start()` ne touche jamais au navigateur ; `open()` démarre le serveur si besoin puis appelle `openBrowser` ;
+- `start({ notify: false })` est utilisé pour l'auto-start silencieux à la première leçon ;
+- après un `off`, un nouveau `on` redémarre le serveur et peut obtenir une autre URL si le port a été pris.
 
 Le dashboard reste disponible quand la session est `off` : la liste des commandes autorisées en off contient `dashboard`. `off` ne coupe que les hooks d'apprentissage, pas le dashboard déjà lancé.
 
@@ -392,7 +394,7 @@ Invariants :
 
 ### 7.5 Tests du dashboard
 
-`tests/server.test.ts` ouvre de vrais sockets, mais sur des **ports éphémères** obtenus par `listen(0)` puis relâchés, avec une page unique par test pour éviter la réutilisation d'un BUILD précédent. Les vecteurs couverts : coupure UTF-8 au milieu d'un corps, POST avorté, anti-fuite, CSP/clickjacking, Host/Origin, traversée 404, corps > 1 Mo, `start()` concurrent, réutilisation same-BUILD sur un port scanné, `stop()` pendant `start()`, variation du BUILD. `tests/dashboard-lifecycle.test.ts` simule `createDashboard`/`openBrowser` et couvre le cache, l'idempotence, `autoOpen`, le mode `detached`, les erreurs et le cleanup.
+`tests/server.test.ts` ouvre de vrais sockets, mais sur des **ports éphémères** obtenus par `listen(0)` puis relâchés, avec une page unique par test pour éviter la réutilisation d'un BUILD précédent. Les vecteurs couverts : coupure UTF-8 au milieu d'un corps, POST avorté, anti-fuite, CSP/clickjacking, Host/Origin, traversée 404, corps > 1 Mo, `start()` concurrent, réutilisation same-BUILD sur un port scanné, `stop()` pendant `start()`, variation du BUILD. `tests/dashboard-lifecycle.test.ts` simule `createDashboard`/`openBrowser` et couvre le cache, l'idempotence, `start` sans navigateur, `open`, l'auto-start silencieux, le mode `detached`, les erreurs et le cleanup.
 
 ## 8. Tableau des fichiers
 
@@ -401,7 +403,7 @@ Invariants :
 | `.compagnon/profile.md` | le modèle/la skill d'onboarding ; `/compagnon pause\|resume` via `setLearningModeLine` | `profileIsActive`, le hook `context`, `/compagnon status`, le modèle via le pointeur |
 | `.compagnon/project-map.md` | le modèle/la skill | le modèle via le pointeur |
 | `.compagnon/progress.md` | le modèle/la skill pour le contenu sémantique ; `appendBuildLog` pour `## Build log` | le modèle via le pointeur ; `hasPendingDecision` pour `status` |
-| `~/.compagnon/config.json` | `saveConfig`, appelé par `/compagnon level` et `/compagnon mode` | `loadConfig` au setup ; le serveur dashboard lit `mode` à chaque `/api/state` |
+| `~/.compagnon/config.json` | `saveConfig`, appelé par `/compagnon level`, `/compagnon mode` et `/compagnon model` | `loadConfig` au setup ; le serveur dashboard lit `mode` à chaque `/api/state` |
 | `~/.compagnon/deck.json` | outils `compagnon_*`, `flushCapture`, `takeUnreported` | outils, serveur dashboard, `dueReminder`, `writeConcepts`, `readShakyConcepts` en fallback |
 | `~/.compagnon/concepts.json` | `writeConcepts` après un flush réussi | `readShakyConcepts` et `buildRestoreMessage` |
 | `~/.compagnon/deck.json.bak[.N]` | `quarantineDeck` | sauvegarde manuelle éventuelle |
@@ -419,6 +421,6 @@ Notes :
 - `appendBuildLog` ne crée pas `progress.md` et n'écrit pas à travers un symlink ; un projet sans fichier de progression ne reçoit que les données du deck.
 - Le build log ne conserve que les lignes `- ` de la section `## Build log` ; une sous-section à puces ou un contenu libre dans cette section peut être perdu lors du merge (les sections suivantes, elles, sont préservées).
 - Le rapport `takeUnreported` est marqué puis livré dans le même `context` : un échec de push après marquage peut perdre le rapport.
-- `config.dashboard` est lu au setup ; un changement de port ou d'`autoOpen` nécessite un rechargement du plugin.
+- `config.dashboard` est lu au setup ; un changement de port nécessite un rechargement du plugin.
 - Le port du dashboard n'est pas stable après un `stop()`/`start()` : utiliser l'URL notifiée.
 - Une URL réutilisée (`detached`) n'est pas possédée : `stop()` la retire de la session courante mais ne ferme pas le serveur de l'autre session.

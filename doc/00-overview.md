@@ -6,7 +6,7 @@
 
 - des **checkpoints** Build, Design et Implementation, avec une approbation explicite pour lancer l'implémentation ;
 - un **gate** mécanique optionnel, par session, qui bloque les écritures tant qu'aucune étape n'est approuvée ;
-- un **dashboard** local explicite (leçon en cours, cartes dues, quiz, progression) ;
+- un **dashboard** local auto-démarré, ouvert dans le navigateur sur commande (leçon en cours, cartes dues, quiz, progression) ;
 - un **deck SM-2 global** pour les flashcards et les quiz ;
 - une **capture** mécanique du travail effectué, sans LLM ni paraphrase.
 
@@ -18,7 +18,7 @@ Les détails de chaque brique sont dans les documents spécialisés : [01-archit
 - Point d'entrée : `src/index.ts`, `Plugin.define({ id: "compagnon", setup })`.
 - SDK : `@opencode/plugin` (`^2.0.7`, résolu en `2.4.3` dans l'installation constatée) est la seule dépendance runtime.
 - Langage : TypeScript strict, modules ESNext, imports `.ts` directs (`tsconfig.json`, `noEmit`).
-- Tests : Bun (`bun test`, **319 tests / 16 fichiers**) ; typecheck : `tsc --noEmit`.
+- Tests : Bun (`bun test`, **327 tests / 17 fichiers**) ; typecheck : `tsc --noEmit`.
 - État global : `~/.compagnon/` (`config.json`, `deck.json`, `concepts.json`) ; état projet : `.compagnon/` (ou legacy `.sensible-vibes/`) dans la frontière Git.
 
 ## Arborescence réelle
@@ -40,11 +40,12 @@ compagnon/
 │   ├── capture-glue.ts        # buffer par tour, flush sur événements, rappel des cartes dues
 │   ├── build-log.ts           # ajout mécanique sous "## Build log" de progress.md (atomique)
 │   ├── builder.ts             # sous-agent compagnon-builder : session enfant, diff, rapport DATA
+│   ├── model.ts               # références provider/model[#variant] du builder
 │   ├── dashboard-server.ts    # serveur HTTP loopback + API JSON du dashboard
-│   ├── dashboard-lifecycle.ts # cycle on/off explicite, cache de la page HTML
+│   ├── dashboard-lifecycle.ts # auto-start du serveur, open navigateur, cache HTML
 │   ├── profile.ts             # ligne "Learning mode:" (pause/resume)
 │   └── reset.ts               # reset des notes : aperçu, empreinte, sauvegarde, remplacement atomique
-├── tests/                     # 16 fichiers de tests Bun (319 tests, voir 05-development-testing)
+├── tests/                     # 17 fichiers de tests Bun (327 tests, voir 05-development-testing)
 ├── skills/
 │   ├── compagnon/             # SKILL.md, behavior.md, onboarding.md, state-templates.md
 │   └── compagnon-review/      # SKILL.md (révision et quiz en chat)
@@ -69,16 +70,16 @@ Le plugin se charge comme un paquet local OpenCode V2 :
 1. **Déclaration dans la configuration** : ajouter `"plugins": ["./compagnon"]` à la configuration OpenCode, avec le chemin qui pointe vers ce dossier, puis exécuter `/reload`.
 2. **Variante shim** : pour l'auto-découverte par projet, créer `.opencode/plugins/compagnon.ts` **hors de ce dépôt**. Le shim fait deux lignes et se contente de ré-exporter l'export par défaut de `compagnon/src/index.ts` ; il n'est pas versionné ici. Puis `/reload`.
 
-`config.dashboard` est lu une seule fois au `setup` : modifier `~/.compagnon/config.json` (port, `autoOpen`) nécessite aussi `/reload`. Le gate est toujours initialisé OFF et vit en mémoire, **par session** ; `config.gate` n'alimente pas son état.
+`config.dashboard` est lu une seule fois au `setup` : modifier `~/.compagnon/config.json` (port) nécessite aussi `/reload`. Le gate est toujours initialisé OFF et vit en mémoire, **par session** ; `config.gate` n'alimente pas son état.
 
 ## Démarrage
 
 - **`/compagnon learn`** : point d'entrée pédagogique. La commande renvoie le prompt avec le skill `compagnon` attaché ; elle ne crée aucun fichier à elle seule.
 - **Checkpoints** : le skill pilote Build → Design → Implementation. La question native `question` est utilisée quand elle est disponible ; l'option exacte **`Implement this step`** approuve l'étape. `Confirm and continue`, `Discuss`, le texte libre et `Type something.` n'approuvent pas (détail : [02](02-commands-tools-question.md)).
 - **Gate** : **off par défaut, par session**. `/compagnon gate on` l'arme pour la session courante ; `/compagnon ship [minutes] <raison>` ouvre une fenêtre temporaire ; `/compagnon gate off` le désarme. Dans le câblage livré, une approbation d'étape passe par le builder, pas par un budget d'écriture du parent (détail : [04](04-gate-builder-security.md)).
-- **Dashboard** : jamais démarré au `setup`. `/compagnon dashboard on|off` est explicite ; le serveur écoute en loopback sur le port `4747` par défaut et ouvre le navigateur **lors de cette commande** si `config.dashboard.autoOpen` est vrai (défaut).
+- **Dashboard** : le serveur démarre automatiquement à la première `compagnon_lesson create` (silencieusement, sans navigateur). `/compagnon dashboard on|off|open` démarre/arrête le serveur ou ouvre l'URL dans le navigateur par défaut. Le serveur écoute en loopback sur le port `4747` par défaut.
 - **État** : `.compagnon/profile.md`, `progress.md`, `project-map.md` dans le projet ; le deck et les concepts sont globaux dans `~/.compagnon/`.
-- **`/compagnon status`** : résume gate de la session, budget, ship, dashboard (avec mention `detached` si servi par une autre session), état découvert, décision pendante, mode et niveau.
+- **`/compagnon status`** : résume gate de la session, budget, ship, dashboard (avec mention `detached` si servi par une autre session), état découvert, décision pendante, modèle du builder, mode et niveau.
 
 La liste exhaustive des sous-commandes et outils est dans [02](02-commands-tools-question.md).
 
@@ -108,7 +109,7 @@ La liste exhaustive des sous-commandes et outils est dans [02](02-commands-tools
 - **Texte libre exact** : un texte personnalisé saisi exactement `Implement this step` est indistinguable de l'option ; le contrat repose sur la valeur exacte, pas sur la provenance.
 - **Builder = DATA, pas confiance** : le rapport du builder est injecté comme données, borné (20 fichiers / 50 k caractères de diff, 20 k de texte) et doit être validé par l'apprenant. Son diff est une photographie du working tree : il peut inclure des changements antérieurs au run. La session enfant contourne volontairement le gate et tous les hooks d'apprentissage.
 - **Cleanup best-effort** : le cleanup abandonne les souscriptions, vide les buffers et retire les sessions enfants sans attendre ; un arrêt brutal peut laisser des sessions enfants non retirées.
-- **`config.builder` ignoré** : la valeur `auto|hc|subagent` est lue et validée, mais le câblage utilise toujours le builder subagent natif ; `hc` ne change rien, et `mode inline` ne change pas le builder non plus.
+- **Modèle du builder configurable** : `builderModel` accepte `provider/model[#variant]` ; vide ou invalide retombe sur le modèle du parent. La valeur est lue à chaque run, sans `/reload`. Le builder reste toujours le sous-agent natif.
 - **Off mémoire seulement** : `/compagnon off` n'est pas persisté ; un restart ou `/reload` remet la session en mode normal.
 - **Phase 9 TUI non faite** : l'interaction passe par la commande, les skills, `question` et le dashboard HTML.
 - **Le rapport `takeUnreported` est marqué avant livraison** : si le `context` n'arrive jamais, le rapport déjà marqué peut être perdu (pas de rejeu).

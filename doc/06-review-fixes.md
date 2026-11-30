@@ -79,7 +79,7 @@ passe et documentées dans les documents 00, 02, 04 et 05.
     un fichier modifié peut contenir une injection destinée au parent.
 11. **Cleanup best-effort.** Un `remove`/`interrupt` en échec peut laisser un
     enfant orphelin ; les sets sont vidés, donc plus de bypass ni de rapport.
-12. **`config.builder` ignoré.** Le builder reste le subagent natif.
+12. **`config.builder` retiré.** Le builder reste le subagent natif ; seul `builderModel` choisit son modèle.
 13. **Off mémoire seulement.** Un reload efface off/on, gates, budgets, ships et
     approvals ; le disque n'est pas touché.
 14. **Phase 9 TUI non faite.** Aucune interface terminal dédiée.

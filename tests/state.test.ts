@@ -528,8 +528,8 @@ test("config: defaults when the file is absent", (t) => {
     level: 1,
     gate: "off",
     mode: "sidecar",
-    builder: "auto",
-    dashboard: { autoOpen: true, port: DEFAULT_PORT },
+    builderModel: "",
+    dashboard: { port: DEFAULT_PORT },
   });
   assert.deepEqual(loadConfig(), defaultConfig());
 });
@@ -551,14 +551,14 @@ test("config: corrupt or partial files keep per-field defaults", (t) => {
     level: 4,
     gate: "on",
     mode: "sidecar",
-    builder: "auto",
-    dashboard: { autoOpen: true, port: 5000 },
+    builderModel: "",
+    dashboard: { port: 5000 },
   });
 
   // Out-of-range or mistyped fields fall back one by one.
   fs.writeFileSync(
     file,
-    JSON.stringify({ level: 9, gate: "maybe", mode: "nope", builder: 3, dashboard: "x" }),
+    JSON.stringify({ level: 9, gate: "maybe", mode: "nope", builderModel: 3, dashboard: "x" }),
   );
   assert.deepEqual(loadConfig(), defaultConfig());
   assert.deepEqual(normalizeConfig(null), defaultConfig());
@@ -570,8 +570,8 @@ test("config: save is atomic, creates the directory and round-trips", (t) => {
     level: 3,
     gate: "on" as const,
     mode: "inline" as const,
-    builder: "hc" as const,
-    dashboard: { autoOpen: false, port: 4800 },
+    builderModel: "mistral/mistral-large-4#high",
+    dashboard: { port: 4800 },
   };
   assert.equal(saveConfig(wanted), true);
   assert.deepEqual(loadConfig(), wanted);

@@ -1,13 +1,13 @@
 /**
- * Phase 7 — explicit dashboard lifecycle (no auto-start).
+ * Phase 7 — dashboard lifecycle.
  *
- * `createDashboard` owns the loopback server; this module only wires the
- * `/compagnon dashboard on|off` lifecycle:
- * - page is read once and cached (module-level, clearable);
- * - `start()` is idempotent, notifies the explicit command, and opens the
- *   browser only when the URL changed / the dashboard was stopped;
+ * `createDashboard` owns the loopback server; this module wires:
+ * - page read once and cached (module-level, clearable);
+ * - `start()` is idempotent, notifies unless `notify:false`, and never opens
+ *   the browser (the first lesson uses `start({ notify:false })`);
+ * - `open()` starts if needed and opens the system browser;
  * - `stop()`/`cleanup()` never throw;
- * - nothing starts at construction/setup; only the command calls `start()`.
+ * - nothing starts at construction/setup.
  */
 
 import fs from "node:fs";
@@ -71,16 +71,22 @@ export interface DashboardLifecycleDeps {
   getPort(): number;
   /** Page string (index reads it once) or a getter. */
   getPage: string | (() => string);
-  autoOpen: boolean;
   openBrowser(url: string): boolean;
   notify(text: string, context?: DashboardNotifyContext): Promise<void> | void;
   /** Test injection; defaults to the real `createDashboard`. */
   create?: typeof createDashboard;
 }
 
+export interface DashboardStartOptions {
+  /** `false` for auto-start; the explicit command keeps the URL notification. */
+  notify?: boolean;
+}
+
 export interface DashboardLifecycle {
-  /** Explicit `dashboard on`; idempotent, never throws. */
-  start(context?: DashboardStartContext): Promise<string | null>;
+  /** Start the server; idempotent, never throws, never opens a browser. */
+  start(context?: DashboardStartContext, options?: DashboardStartOptions): Promise<string | null>;
+  /** Start if needed, then open the URL in the system browser. */
+  open(context?: DashboardStartContext): Promise<string | null>;
   /** Explicit `dashboard off`; idempotent, never throws. */
   stop(): void;
   url(): string | null;
@@ -142,33 +148,45 @@ export function createDashboardLifecycle(deps: DashboardLifecycleDeps): Dashboar
   };
 
   return {
-    async start(context?: DashboardStartContext): Promise<string | null> {
+    async start(
+      context?: DashboardStartContext,
+      options?: DashboardStartOptions,
+    ): Promise<string | null> {
       try {
         if (dashboard === null) {
-          await safeNotify(deps, "Dashboard unavailable.", context);
+          if (options?.notify !== false) await safeNotify(deps, "Dashboard unavailable.", context);
           return null;
         }
-        const before = currentUrl();
         const url = await dashboard.start();
         if (url === null || url === "") {
-          await safeNotify(deps, "Dashboard unavailable.", context);
+          if (options?.notify !== false) await safeNotify(deps, "Dashboard unavailable.", context);
           return null;
         }
-        await safeNotify(
-          deps,
-          isOwned() ? `Dashboard: ${url}` : `Dashboard: ${url} (detached — owned by another session).`,
-          context,
-        );
-        if (deps.autoOpen && (before === null || before !== url)) {
-          try {
-            deps.openBrowser(url);
-          } catch {
-            // xdg-open missing etc.; the URL is still shown
-          }
+        if (options?.notify !== false) {
+          await safeNotify(
+            deps,
+            isOwned() ? `Dashboard: ${url}` : `Dashboard: ${url} (detached — owned by another session).`,
+            context,
+          );
         }
         return url;
       } catch {
-        await safeNotify(deps, "Dashboard unavailable.", context);
+        if (options?.notify !== false) await safeNotify(deps, "Dashboard unavailable.", context);
+        return null;
+      }
+    },
+    async open(context?: DashboardStartContext): Promise<string | null> {
+      try {
+        if (dashboard === null) return null;
+        const url = await dashboard.start();
+        if (url === null || url === "") return null;
+        try {
+          deps.openBrowser(url);
+        } catch {
+          // xdg-open missing etc.; the URL is still returned
+        }
+        return url;
+      } catch {
         return null;
       }
     },
