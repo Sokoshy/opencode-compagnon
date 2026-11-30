@@ -1395,6 +1395,36 @@ export function decide(
   }
 }
 
+/**
+ * Pure bash exemption check shared by `decide` and the permission glue.
+ * A redirect-only exempt target never whitens a mutant command without a
+ * command-owned target (`python3 -c … > .compagnon/log`), and an exempt
+ * redirect alone is accepted only for safe readers.
+ */
+export function bashExemptWithoutBudget(
+  command: string,
+  ctx: { cwd: string; pkgDir: string },
+): boolean {
+  try {
+    const a = analyzeBashCommand(command);
+    if (!a.mutating) return true;
+    return (
+      a.mutatingSegments.length > 0 &&
+      a.mutatingSegments.every((ts, idx) => {
+        if (ts.length === 0 || !ts.every((t) => isPathExempt(t, ctx.cwd, ctx.pkgDir))) {
+          return false;
+        }
+        const info = a.mutatingSegmentInfo[idx];
+        if (!info) return false;
+        if (!info.fromCommand) return info.cmd === "" || SAFE_REDIRECT_CMDS.has(info.cmd);
+        return info.cmdTargets > 0;
+      })
+    );
+  } catch {
+    return false; // fail closed: an unreadable command is not exempt
+  }
+}
+
 function decideInner(
   state: GateState,
   toolName: string,

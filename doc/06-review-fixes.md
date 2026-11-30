@@ -5,7 +5,7 @@ le couvre. Il documente la branche `fix/review-findings` ; les correctifs sont
 réunis dans le commit de fix de cette branche (`a222fb0` → `f242527` →
 `a313613` sont les commits antérieurs).
 
-État vérifié : `bun test` → **318 pass, 0 fail, 16 fichiers** ; `bun run
+État vérifié : `bun test` → **319 pass, 0 fail, 16 fichiers** ; `bun run
 typecheck` → code de sortie 0.
 
 ## 1. Finding → correctif → test
@@ -32,6 +32,7 @@ typecheck` → code de sortie 0.
 | 18 | Les tests du scaffold pouvaient écrire dans le vrai `~/.compagnon` (Bun cache `os.homedir()`). | Mock de `node:os` avant l'import dans `scaffold.test.ts`/`off.test.ts`, `mkdtemp` par test ; `server.test.ts` sur ports éphémères + page unique. | `scaffold.test.ts`, `off.test.ts`, `server.test.ts`. |
 | 19 | Plusieurs bypass bash : substitution de commande, options attachées, `git -c`, `xargs`, `-t`, `sed w/W/e`, `>&` fichier, `source`/`.`, scripts d'interpréteur non marqués. | Scanner complété (substitutions, options courtes, cibles `-t`, provenance par segment, `source`/`.` mutants, `sed -f/w/W/e`, `git -c`, `xargs` basename, `>&` réel vs fd-dup) ; `pkgDir` retiré des zones exemptes. | `gate.test.ts` review 1–14, audits F1/C1/F2, `permission-gate.test.ts`. |
 | 20 | Une parenthèse/`f()` mal formée pouvait boucler ou faire tomber l'analyse. | `findMatchingParen` et consommation explicite de la parenthèse ; profondeur bornée (`MAX_SCAN_DEPTH`), erreurs converties en `mutating: true`. | `gate.test.ts` (« review 1: fonction/tableau/commentaire terminent »). |
+| 21 | La pré-vérification bash de `permission-gate` ne réappliquait pas la provenance (`fromCommand`/`cmdTargets`) de `decide`. | `bashExemptWithoutBudget` partagé par `gate.ts` et `permission-gate.ts`. | `permission-gate.test.ts` (« redirect-only exempt target never whitelists a mutant command »). |
 
 ## 2. Ce que la review a confirmé comme déjà correct
 
@@ -59,35 +60,30 @@ passe et documentées dans les documents 00, 02, 04 et 05.
    arbitraire n'est pas marqué mutant.
 3. **`source`/`.` refusés quand le gate est armé.** Conservateur, faux positifs
    possibles.
-4. **Asymétrie d'exemption shell dans `permission-gate.ts`.** La
-   pré-vérification `bashAllowsWithoutBudget` vérifie les cibles exemptées mais
-   pas la provenance (`fromCommand`/`cmdTargets`) que `decide()` exige ; une
-   redirection exempte peut blanchir une commande mutante sans cible au stade
-   permission. Piste : réutiliser la même condition que `decide`.
-5. **Actions inconnues.** Une action inconnue sans ressource path-like reste
+4. **Actions inconnues.** Une action inconnue sans ressource path-like reste
    fail-open ; la table `CANONICAL_TOOLS` doit être maintenue à chaque nouveau
    nom OpenCode.
-6. **Faux positifs bash.** `ssh`/`scp`, gestionnaires de paquets, archiveurs,
+5. **Faux positifs bash.** `ssh`/`scp`, gestionnaires de paquets, archiveurs,
    compilateurs, commandes inconnues avec `-o`/`--output` peuvent être refusés
    en lecture seule.
-7. **`question` runtime dépend de l'hôte.** Si le résultat réel n'expose pas la
+6. **`question` runtime dépend de l'hôte.** Si le résultat réel n'expose pas la
    valeur exacte, seul `form.replied` approuve.
-8. **Texte libre exact.** Un texte personnalisé valant exactement
+7. **Texte libre exact.** Un texte personnalisé valant exactement
    `Implement this step` est indistinguable d'une option.
-9. **`mode sidecar|inline|light` descriptif et niveau 0–5 non injecté.** Le
+8. **`mode sidecar|inline|light` descriptif et niveau 0–5 non injecté.** Le
    niveau sert au shape-check ≥ 3 ; le reste du dial est une consigne.
-10. **Diff builder.** Le diff est une photographie du working tree depuis la
-    baseline ; il peut inclure des changements antérieurs si le builder touche
-    un fichier déjà modifié. Le rapport le dit et demande validation.
-11. **Rapport builder = DATA.** L'étiquette n'est pas une garantie technique :
+9. **Diff builder.** Le diff est une photographie du working tree depuis la
+   baseline ; il peut inclure des changements antérieurs si le builder touche
+   un fichier déjà modifié. Le rapport le dit et demande validation.
+10. **Rapport builder = DATA.** L'étiquette n'est pas une garantie technique :
     un fichier modifié peut contenir une injection destinée au parent.
-12. **Cleanup best-effort.** Un `remove`/`interrupt` en échec peut laisser un
+11. **Cleanup best-effort.** Un `remove`/`interrupt` en échec peut laisser un
     enfant orphelin ; les sets sont vidés, donc plus de bypass ni de rapport.
-13. **`config.builder` ignoré.** Le builder reste le subagent natif.
-14. **Off mémoire seulement.** Un reload efface off/on, gates, budgets, ships et
+12. **`config.builder` ignoré.** Le builder reste le subagent natif.
+13. **Off mémoire seulement.** Un reload efface off/on, gates, budgets, ships et
     approvals ; le disque n'est pas touché.
-15. **Phase 9 TUI non faite.** Aucune interface terminal dédiée.
-16. **Pas de lockfile.** `@opencode/plugin` reste en `^2.0.7` (résolu `2.4.3`) ;
+14. **Phase 9 TUI non faite.** Aucune interface terminal dédiée.
+15. **Pas de lockfile.** `@opencode/plugin` reste en `^2.0.7` (résolu `2.4.3`) ;
     `@types/node` est borné en `^26.6.11`.
 
 ## 4. Vérification
@@ -98,6 +94,6 @@ bun run typecheck
 bun test
 ```
 
-Résultat attendu et constaté : typecheck `0`, `318 pass`, `0 fail`, `16 files`.
-Les 16 fichiers et leurs 318 tests sont détaillés dans
+Résultat attendu et constaté : typecheck `0`, `319 pass`, `0 fail`, `16 files`.
+Les 16 fichiers et leurs 319 tests sont détaillés dans
 [05-development-testing.md](05-development-testing.md) §5.

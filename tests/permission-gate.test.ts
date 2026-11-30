@@ -331,6 +331,29 @@ test("multi-resources: every shell command and every edit path is gated", () => 
   assert.equal(funded.budget, MUTATION_BUDGET - 1, "one event consumes at most one budget unit");
 });
 
+test("redirect-only exempt target never whitelists a mutant command", () => {
+  const state = createGateState(true);
+  const cwd = tmp("compagnon-gate-redirect-");
+  assert.ok(
+    gateReason(
+      state,
+      permEvent({ action: "shell", resources: ["python3 -c 'open(\"/etc/x\",\"w\")' > .compagnon/log"] }),
+      { cwd },
+    ),
+    "a mutant without its own target is not exempted by an exempt redirect",
+  );
+  assert.equal(state.budget, 0);
+  assert.equal(
+    gateReason(
+      createGateState(true),
+      permEvent({ action: "shell", resources: ["echo hi > .compagnon/log"] }),
+      { cwd },
+    ),
+    null,
+    "a safe reader redirecting into .compagnon stays allowed",
+  );
+});
+
 test("shell without an inspectable command is denied explicitly, never allowed", () => {
   const state = createGateState(true);
   approveStep(state);

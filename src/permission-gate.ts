@@ -28,7 +28,7 @@
  */
 
 import {
-  analyzeBashCommand,
+  bashExemptWithoutBudget,
   decide,
   isBashMutating,
   isPathExempt,
@@ -315,16 +315,10 @@ export interface GatePermissionOptions {
   isBuilderSession?: (sid: string) => boolean;
 }
 
-/** Same rule as gate.ts `decideInner`: read-only or every mutating target exempt. */
+/** Same rule as gate.ts `decideInner`: read-only, or every mutating target exempt
+ * with the same provenance rule (a redirect exempt does not whiten a mutant). */
 function bashAllowsWithoutBudget(command: string, opts: GatePermissionOptions): boolean {
-  const analysis = analyzeBashCommand(command);
-  if (!analysis.mutating) return true;
-  return (
-    analysis.mutatingSegments.length > 0 &&
-    analysis.mutatingSegments.every(
-      (targets) => targets.length > 0 && targets.every((t) => isPathExempt(t, opts.cwd, opts.pkgDir)),
-    )
-  );
+  return bashExemptWithoutBudget(command, { cwd: opts.cwd, pkgDir: opts.pkgDir });
 }
 
 /**

@@ -28,7 +28,7 @@ bun run typecheck
 bun test
 ```
 
-État vérifié sur `fix/review-findings` : `bun run typecheck` passe et `bun test` rapporte **318 tests réussis sur 16 fichiers** (0 échec).
+État vérifié sur `fix/review-findings` : `bun run typecheck` passe et `bun test` rapporte **319 tests réussis sur 16 fichiers** (0 échec).
 
 ## Dépôt local
 

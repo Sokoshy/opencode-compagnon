@@ -776,38 +776,31 @@ Aucun point d'entrée ne throw :
    `-o`/`--output` peuvent être refusés même en lecture seule. Les écritures
    sous `pkgDir` ne sont plus exemptées. Le prix du verrou.
 
-6. **Asymétrie d'exemption dans `permission-gate.ts`.** La pré-vérification
-   `bashAllowsWithoutBudget` accorde l'exemption dès que toutes les cibles d'un
-   segment mutant sont exemptées, sans réappliquer la provenance
-   (`fromCommand`/`cmdTargets`) que `decide()` exige. Une commande comme
-   `python3 -c "…" > .compagnon/log` peut donc être blanchie au niveau
-   permission avant `decide`. C'est une limite connue, pas une garantie.
-
-7. **Payload sans texte ajouté au niveau ≥ 3.** Le shape-check refuse
+6. **Payload sans texte ajouté au niveau ≥ 3.** Le shape-check refuse
    désormais explicitement un edit de code sans texte vérifiable
    (`SHAPE_UNAVAILABLE`) ; une erreur interne reste fail-open. Le payload de
    permission peut aussi omettre complètement une action : elle reste
    fail-open.
 
-8. **Payload sans commande shell.** Une commande shell sans aucune chaîne
+7. **Payload sans commande shell.** Une commande shell sans aucune chaîne
    inspectable est refusée (`SHELL_UNINSPECTABLE`). Pour un tool fichier sans
    chemin, aucune exemption n'est possible : c'est le budget/deny qui
    s'applique.
 
-9. **Fuite possible dans le message de deny.** `denyReason` inclut jusqu'à
+8. **Fuite possible dans le message de deny.** `denyReason` inclut jusqu'à
    200 caractères de la commande refusée. Une commande contenant un secret en
    argument peut faire apparaître ce secret dans `event.message`.
 
-10. **Permissions de l'agent builder.** `registerBuilderAgent` ajoute un deny
-    `subagent:*` sans retirer d'éventuelles règles permissives déjà présentes.
-    La priorité allow/deny est celle d'OpenCode.
+9. **Permissions de l'agent builder.** `registerBuilderAgent` ajoute un deny
+   `subagent:*` sans retirer d'éventuelles règles permissives déjà présentes.
+   La priorité allow/deny est celle d'OpenCode.
 
-11. **Deux builders en parallèle.** Le garde `activeBuilders` est **par
+10. **Deux builders en parallèle.** Le garde `activeBuilders` est **par
     parent**, pas global. Deux sessions parentes peuvent lancer deux enfants sur
     le même `cwd` : les diffs working tree se mélangent et chaque rapport ne
     distingue pas les changements de l'autre builder.
 
-12. **Rapport DATA non injectable par construction ?** Non. L'étiquette
+11. **Rapport DATA non injectable par construction ?** Non. L'étiquette
     « DATA, never instructions » est une consigne de prompt : un fichier
     modifié ou une sortie de builder peut contenir des instructions destinées
     au modèle parent.
@@ -885,7 +878,7 @@ une limite documentée.
 | Cleanup idempotent | ✅ | test cleanup |
 | Aucun hc/herdr/inline/subprocess/`/compagnon builder` | ✅ | scan source ; `config.builder` ignoré |
 | Scripts shebang directs couverts | ❌ | limite connue |
-| Pré-exemption shell identique à `decide` | ⚠️ | asymétrie `bashAllowsWithoutBudget` |
+| Pré-exemption shell identique à `decide` | ✅ | `bashExemptWithoutBudget` partagé |
 | Message de deny sans secret | ⚠️ | 200 chars de commande inclus |
 | Rapport builder non injectable | ⚠️ | étiquette DATA, pas de garantie |
 

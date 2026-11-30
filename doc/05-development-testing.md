@@ -111,7 +111,7 @@ cd /home/sokoslay/Documents/Projects/Opencode/Plugins/compagnon
 |---|---|---|
 | `bun install` | installe le SDK et les dépendances de développement | `node_modules/` créé ou à jour |
 | `bun run typecheck` | `tsc --noEmit` sur `src/` et `tests/` | code de sortie `0`, aucune erreur |
-| `bun test` | exécute toute la suite | `318 pass`, `0 fail`, `16 files` |
+| `bun test` | exécute toute la suite | `319 pass`, `0 fail`, `16 files` |
 | `bun test tests/gate.test.ts` | exécute un seul fichier | passe selon le fichier ciblé |
 
 Résultat vérifié sur `fix/review-findings` :
@@ -124,12 +124,12 @@ $ tsc --noEmit
 $ bun test
 bun test v1.4.5 (a7733435c)
 
- 318 pass
+ 319 pass
  0 fail
-Ran 318 tests across 16 files. [1.59s]
+Ran 319 tests across 16 files. [1.59s]
 ```
 
-Le total de 318 correspond aux 318 tests répartis dans les 16 fichiers.
+Le total de 319 correspond aux 319 tests répartis dans les 16 fichiers.
 Le temps d'exécution dépend de la machine.
 
 ### Isolation des tests
@@ -259,7 +259,7 @@ simulé ou testent les modules purs directement.
 | `off.test.ts` | 11 | Phase 8 : off silence tout, disque/reload intacts, annulation builder sans rapport, off avant approbation, suppression de session, `form.created`/clé unifiée, approbations non créditées entre sessions, location filter, gate par session. |
 | `coherence.test.ts` | 8 | Cohérence finale : format du rapport quiz, `takeUnreported` une seule fois dans `context`, livraison même profil inactif, off ne consomme rien, `setLearningModeLine`, pause/resume, reset par commande. |
 
-Total : **318 tests dans 16 fichiers**.
+Total : **319 tests dans 16 fichiers**.
 
 Conventions à respecter en ajoutant un test :
 
@@ -296,7 +296,7 @@ Conventions à respecter en ajoutant un test :
    bun test
    ```
 
-   Attendu : `318 pass`, `0 fail`, `16 files` tant que la suite n'a pas changé.
+   Attendu : `319 pass`, `0 fail`, `16 files` tant que la suite n'a pas changé.
 
 5. **Recharger** avec `/reload` ou l'appel API du §4. Un reload est nécessaire
    après toute modification de `src/index.ts` ou des modules importés au
@@ -369,10 +369,6 @@ chaque correctif et son test.
   positifs/négatifs assumés. Voir [04](04-gate-builder-security.md) §9.
 - **`source`/`.` refusés quand le gate est armé.** Comportement conservateur,
   faux positifs possibles pour des scripts légitimes.
-- **Asymétrie d'exemption shell dans `permission-gate.ts`.** La
-  pré-vérification d'exemption ne réapplique pas la provenance exigée par
-  `decide()` ; une redirection exempte peut blanchir une commande mutante sans
-  cible au stade permission. Limite connue, non corrigée dans cette passe.
 - **`question` runtime exact non prouvé.** Les tests simulent les événements ;
   si le résultat réel de `question` n'expose pas `Implement this step`, seul
   `form.replied` peut approuver.
@@ -407,7 +403,7 @@ chaque correctif et son test.
 - [ ] `bun install` ; vérifier la version résolue de `@opencode/plugin` et
       décider si un lockfile doit être versionné pour la reproductibilité.
 - [ ] `bun run typecheck` → code de sortie 0.
-- [ ] `bun test` → `318 pass`, `0 fail`, `16 files` (ou mettre à jour ce document
+- [ ] `bun test` → `319 pass`, `0 fail`, `16 files` (ou mettre à jour ce document
       et le total si la suite a changé).
 - [ ] Vérifier qu'aucun test n'a écrit dans le vrai `~/.compagnon/` (liste ou
       horodatage avant/après, ou exécution avec un `HOME` temporaire).
