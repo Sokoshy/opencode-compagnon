@@ -112,8 +112,8 @@ test("Phase 0 registers /compagnon as a no-op, keeps skill transform, returns cl
   assert.equal(typeof commands[0]?.execute, "function");
   await commands[0]?.execute({});
 
-  // Phase 1 registers prompt/context/compaction.
-  assert.equal(typeof hooks.get("prompt"), "function");
+  // Phase 1 registers context/compaction; the quiz report moved into context.
+  assert.equal(hooks.has("prompt"), false);
   assert.equal(typeof hooks.get("context"), "function");
   assert.equal(typeof hooks.get("compaction"), "function");
 
@@ -271,23 +271,19 @@ test("Phase 1 compaction pushes COMPACT_INSTRUCTIONS; pending not approval; no s
   assert.equal(isSyntheticCalled(), false);
 });
 
-test("Phase 1 prompt hook runs one best-effort takeUnreported, never throws, no synthetic", async () => {
-  sandboxHome = tmp("compagnon-home-"); // empty ~/.compagnon, nothing to report
+test("Phase 1 no prompt hook; context stays best-effort with nothing to report, no synthetic", async () => {
+  sandboxHome = tmp("compagnon-context-"); // empty ~/.compagnon, nothing to report
   try {
-    const { ctx, hooks, isSyntheticCalled } = makeCtx(tmp("compagnon-prompt-"));
+    const { ctx, hooks, isSyntheticCalled } = makeCtx(tmp("compagnon-context-project-"));
     await plugin.setup(ctx);
 
-    const prompt = hooks.get("prompt");
-    assert.equal(typeof prompt, "function");
+    assert.equal(hooks.has("prompt"), false); // the quiz report is delivered by context
 
+    const system: Array<{ type: string; text: string }> = [];
     await assert.doesNotReject(async () => {
-      await prompt!({
-        sessionID: "s",
-        messageID: "m",
-        prompt: { text: "hello" },
-        delivery: "queue",
-      });
+      await hooks.get("context")!({ sessionID: "s", system });
     });
+    assert.equal(system.length, 0);
     assert.equal(isSyntheticCalled(), false);
   } finally {
     // sandboxHome is reset at the start of each test; no real HOME is touched.

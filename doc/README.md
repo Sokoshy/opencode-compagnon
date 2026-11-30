@@ -10,13 +10,15 @@ Port OpenCode V2 de `pi-compagnon` : apprentissage par construction, checkpoints
 | [01-architecture.md](01-architecture.md) | Découpage de `src/`, rôles des modules purs et des gluons, flux `setup` → hooks/événements → cleanup. |
 | [02-commands-tools-question.md](02-commands-tools-question.md) | Commande `/compagnon` et sous-commandes, outils `compagnon_*`, contrat de `question` et règle d'approbation exacte. |
 | [03-state-capture-dashboard.md](03-state-capture-dashboard.md) | Découverte de `.compagnon/`, restauration, capture de tour, deck/concepts SM-2 et dashboard HTTP local. |
-| [04-gate-builder-security.md](04-gate-builder-security.md) | Gate deny-only, exemptions de chemins, analyse bash, shape-check des niveaux ≥ 3, builder subagent et invariants de sécurité. |
-| [05-development-testing.md](05-development-testing.md) | Prérequis Bun/TypeScript, lancement des tests et du typecheck, conventions et checklist de vérification. |
+| [04-gate-builder-security.md](04-gate-builder-security.md) | Gate deny-only par session, exemptions de chemins, analyse bash, shape-check des niveaux ≥ 3, builder subagent et invariants de sécurité. |
+| [05-development-testing.md](05-development-testing.md) | Prérequis Bun/TypeScript, lancement des tests et du typecheck, conventions, état Git et checklist de vérification. |
+| [06-review-fixes.md](06-review-fixes.md) | Journal des findings de review : finding → correctif → test, et limites restantes. |
 
 ## État du projet
 
 - **Phases 0 à 8 livrées** : socle plugin, restauration, `question`, outils d'apprentissage, gate, capture, builder, dashboard, off/on.
 - **Phase 9 (TUI) non faite** : aucune interface terminal dédiée dans ce dépôt.
+- **Fixes de review appliqués** sur la branche `fix/review-findings` : gate multi-ressources et par session, shape-check, suivi `form.created`, rapport `takeUnreported` dans `context`, filtre de location, annulation du builder, concurrence/CSP/BUILD du dashboard, sauvegarde de config et reset, tests sandboxés. Le journal détaillé est dans [06-review-fixes.md](06-review-fixes.md).
 
 ## Vérification rapide
 
@@ -26,7 +28,7 @@ bun run typecheck
 bun test
 ```
 
-Au commit documenté, `bun run typecheck` passe et `bun test` rapporte 248 tests réussis sur 16 fichiers.
+État vérifié sur `fix/review-findings` : `bun run typecheck` passe et `bun test` rapporte **318 tests réussis sur 16 fichiers** (0 échec).
 
 ## Dépôt local
 
@@ -34,4 +36,6 @@ Au commit documenté, `bun run typecheck` passe et `bun test` rapporte 248 tests
 
 ## Portée de ces documents
 
-Ces documents décrivent le code au commit `a222fb0` (`feat: port pi-compagnon to OpenCode V2`). La documentation elle-même est ajoutée dans un commit séparé. En cas d'écart, le code fait foi.
+Ces documents décrivent le code de la branche `fix/review-findings`, qui part du commit source `a222fb0` (`feat: port pi-compagnon to OpenCode V2`) et des commits de documentation/tests `f242527` et `a313613`. Les correctifs de review sont présents dans l'arbre de travail et ne sont pas encore commités au moment de cette rédaction. En cas d'écart, le code fait foi.
+
+Le journal [06-review-fixes.md](06-review-fixes.md) est la trace finding → correctif → test ; les limites qui restent réelles y sont listées avec les autres documents.

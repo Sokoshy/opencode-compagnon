@@ -7,18 +7,20 @@
  * - Phase 1 restoration/context: fresh `.compagnon/` discovery, active-profile
  *   check, `buildRestoreMessage` pointers on `ctx.session.hook("context")`,
  *   `COMPACT_INSTRUCTIONS` on `ctx.session.hook("compaction")`, and one
- *   best-effort `takeUnreported(compagnonDir())` per `ctx.session.hook("prompt")`.
+ *   best-effort `takeUnreported(compagnonDir())` per `ctx.session.hook("context")`
+ *   (before the profile early-return, so the report still arrives when paused).
  * - Phase 2 native `question` + exact `Implement this step` checkpoint
- *   approval: `src/question.ts`, `execute.after`, `form.replied` /
- *   `form.cancelled`, `approveStep(gateState)` on the SHARED memory-only gate
- *   state, no permission call, no synthetic approval, memory-only.
+ *   approval: `src/question.ts`, `execute.after`, `form.created` /
+ *   `form.replied` / `form.cancelled`, `approveStep(gateFor(sid))` on the
+ *   per-session memory-only gate state, no permission call, no synthetic
+ *   approval, memory-only.
  * - Phase 3: `ctx.tool.transform` learning tools + `/compagnon` subcommands.
  * - Phase 4: deny-only `ctx.permission.hook("evaluate")` glue
- *   (`src/permission-gate.ts`) on a memory-only gate state that is OFF by
- *   default and NEVER loaded from / saved to `config.gate`; real subcommands
- *   `gate`, `ship`, `level`, `mode`, `status` (`level`/`mode` persist in
- *   config, `gate`/`ship` stay memory-only). No permission reply/list/get/assert,
- *   no policy, no `allow`.
+ *   (`src/permission-gate.ts`) on per-session memory-only gate states that are
+ *   OFF by default and NEVER loaded from / saved to `config.gate`; real
+ *   subcommands `gate`, `ship`, `level`, `mode`, `status` (`level`/`mode`
+ *   persist in config, `gate`/`ship` stay memory-only and per session). No
+ *   permission reply/list/get/assert, no policy, no `allow`.
  * - Phase 5: capture glue — `execute.after` mutation buffer, one flush on
  *   `session.step.ended` / `session.execution.succeeded` (deck activity,
  *   presented quizzes, approved step, `concepts.json`, build log), and one
@@ -47,8 +49,8 @@ import { fileURLToPath } from "node:url";
 
 import { Plugin, Skill } from "@opencode/plugin";
 
-import { compagnonDir, defaultConfig, loadConfig, saveConfig, type CompagnonConfig, type CompagnonMode } from "./config.ts";
-import { createGateState, MUTATION_BUDGET, setEnabled, ship } from "./gate.ts";
+import { compagnonDir, defaultConfig, loadConfig, updateConfig, type CompagnonConfig, type CompagnonMode } from "./config.ts";
+import { createGateState, MAX_SHIP_MINUTES, MUTATION_BUDGET, setEnabled, ship, type GateState } from "./gate.ts";
 import { isValidLevel, levelSpec, syncLevelMode } from "./dial.ts";
 import { gatePermissionReason } from "./permission-gate.ts";
 import {
@@ -70,7 +72,11 @@ import {
   formApprovalKey,
   formRepliedIsApproval,
   IMPLEMENT_THIS_STEP,
+  isQuestionFormCreated,
   questionApprovalKey,
+  questionFormId,
+  questionFormToolId,
+  questionTextFromInput,
   createQuestionApproval,
   QUESTION_SKILL_GUIDELINES,
   QUESTION_SYSTEM,
@@ -114,6 +120,49 @@ function frontmatterField(content: string, key: string): string | undefined {
   return match?.[1]?.trim();
 }
 
+/** Tracked question form: which session owns it and which tool call it answers. */
+interface QuestionFormEntry {
+  sid: string;
+  toolId?: string;
+  question?: string;
+}
+
+/** `form.created` question text: form title, else the first field description (real strings only). */
+function formCreatedQuestionText(event: unknown): string | undefined {
+  try {
+    const data = (event as { data?: unknown } | null)?.data;
+    if (data === null || typeof data !== "object") return undefined;
+    const form = (data as { form?: unknown }).form;
+    if (form === null || typeof form !== "object") return undefined;
+    const title = (form as { title?: unknown }).title;
+    if (typeof title === "string" && title.trim() !== "") return title;
+    const fields = (form as { fields?: unknown }).fields;
+    if (!Array.isArray(fields)) return undefined;
+    for (const field of fields) {
+      if (field === null || typeof field !== "object") continue;
+      const description = (field as { description?: unknown }).description;
+      if (typeof description === "string" && description.trim() !== "") return description;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Session owning a `form.created` form, when present. */
+function formCreatedSessionId(event: unknown): string | undefined {
+  try {
+    const data = (event as { data?: unknown } | null)?.data;
+    if (data === null || typeof data !== "object") return undefined;
+    const form = (data as { form?: unknown }).form;
+    if (form === null || typeof form !== "object") return undefined;
+    const sid = (form as { sessionID?: unknown }).sessionID;
+    return typeof sid === "string" && sid !== "" ? sid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export default Plugin.define({
   id: "compagnon",
   async setup(ctx) {
@@ -129,7 +178,15 @@ export default Plugin.define({
     } catch {
       config = defaultConfig();
     }
-    const gateState = createGateState(false);
+    const gateStates = new Map<string, GateState>();
+    const gateFor = (sid: string): GateState => {
+      let state = gateStates.get(sid);
+      if (!state) {
+        state = createGateState(false);
+        gateStates.set(sid, state);
+      }
+      return state;
+    };
 
     // ---- Phase 7: explicit dashboard lifecycle (never started at setup) ----
     // config.dashboard is read once at setup; editing config.json needs /reload.
@@ -150,10 +207,33 @@ export default Plugin.define({
     });
 
     // ---- Phase 2: exact implementation-checkpoint approval (memory only) ----
-    // Native `question`; no persistence, no synthetic. The SAME gate state is
-    // shared with the Phase 4 permission hook so `approveStep` feeds it.
-    const approval = createQuestionApproval(isOff, gateState);
+    // Native `question`; no persistence, no synthetic. The gate is per session
+    // (`gateFor`) so one session's approval never credits another.
+    const approval = createQuestionApproval(isOff, gateFor);
     const formAbort = new AbortController();
+
+    // ---- Phase 2/5: tracked question forms (`form.created` → reply) ----
+    const questionForms = new Map<string, QuestionFormEntry>();
+
+    /** Events from another project must not touch capture, approvals or cleanup. */
+    const sameLocation = (event: unknown): boolean => {
+      try {
+        const location = (event as { location?: { directory?: unknown } } | null)?.location;
+        const dir = location?.directory;
+        if (dir === undefined) return true;
+        if (typeof dir !== "string") return false;
+        return path.resolve(dir) === path.resolve(ctx.location.directory);
+      } catch {
+        return false;
+      }
+    };
+
+    /** Per-session adapter for the capture flush (consume only after success). */
+    const flushApprovalFor = (sid: string) => ({
+      stepApprovedThisTurn: approval.stepApproved(sid),
+      newTurn: () => approval.consumeStep(sid),
+      isOff,
+    });
 
     // ---- Phase 6: native builder controller + last question per session ----
     const builder = createBuilder({
@@ -177,7 +257,6 @@ export default Plugin.define({
     const phase6Abort = new AbortController();
     const turnBuffer = createTurnBuffer(isOff);
     const dueReminder = createDueReminder();
-    const pendingQuizReports = new Map<string, string>();
 
     // ---- Phase 0 + Phase 2: skill transform (warn-only; add package skills) ----
     try {
@@ -273,22 +352,28 @@ export default Plugin.define({
                   await reply("compagnon gate: usage — /compagnon gate on|off.");
                   return;
                 }
-                setEnabled(gateState, value === "on"); // memory only; the config file is untouched
+                const gate = gateFor(sessionID);
+                setEnabled(gate, value === "on"); // memory only, per session; the config file is untouched
                 await reply(`compagnon gate: ${value}.`);
                 return;
               }
               if (sub === "ship") {
                 const first = args[1] ?? "";
                 const numeric = /^\d+(?:\.\d+)?$/.test(first);
-                const minutes = numeric ? Number(first) : 10;
+                const requested = numeric ? Number(first) : 10;
+                const minutes =
+                  Number.isFinite(requested) && requested > 0
+                    ? Math.min(requested, MAX_SHIP_MINUTES)
+                    : 10;
                 const reason = (numeric ? args.slice(2) : args.slice(1)).join(" ").trim();
                 if (reason === "") {
                   await reply("compagnon ship: usage — /compagnon ship [minutes] <reason> (reason required).");
                   return;
                 }
-                ship(gateState, minutes, reason, Date.now()); // memory only
+                const gate = gateFor(sessionID);
+                ship(gate, minutes, reason, Date.now()); // memory only, per session
                 await reply(
-                  `compagnon ship: open for ${minutes} minute(s) — ${reason}. Gate stays ${gateState.enabled ? "on" : "off"}.`,
+                  `compagnon ship: open for ${minutes} minute(s) — ${reason}. Gate stays ${gate.enabled ? "on" : "off"}.`,
                 );
                 return;
               }
@@ -299,9 +384,16 @@ export default Plugin.define({
                   await reply("compagnon level: usage — /compagnon level 0..5.");
                   return;
                 }
+                const oldLevel = config.level;
+                const oldMode = config.mode;
                 config.level = level;
                 syncLevelMode(config, "level"); // never touches pause/resume or the gate
-                saveConfig(config);
+                if (!updateConfig({ level: config.level, mode: config.mode })) {
+                  config.level = oldLevel;
+                  config.mode = oldMode;
+                  await reply("compagnon level: not saved.");
+                  return;
+                }
                 await reply(`compagnon level: ${config.level} (${levelSpec(config.level).name}), mode ${config.mode}.`);
                 return;
               }
@@ -311,9 +403,16 @@ export default Plugin.define({
                   await reply("compagnon mode: usage — /compagnon mode sidecar|inline|light|off.");
                   return;
                 }
+                const oldLevel = config.level;
+                const oldMode = config.mode;
                 config.mode = value as CompagnonMode;
                 syncLevelMode(config, "mode"); // never touches pause/resume or the gate
-                saveConfig(config);
+                if (!updateConfig({ level: config.level, mode: config.mode })) {
+                  config.level = oldLevel;
+                  config.mode = oldMode;
+                  await reply("compagnon mode: not saved.");
+                  return;
+                }
                 await reply(`compagnon mode: ${config.mode}, level ${config.level} (${levelSpec(config.level).name}).`);
                 return;
               }
@@ -321,16 +420,21 @@ export default Plugin.define({
                 const stateDir = discoverStateDir(ctx.location.directory);
                 const active = stateDir !== null && profileIsActive(path.join(stateDir.dir, "profile.md"));
                 const pending = stateDir !== null && hasPendingDecision(path.join(stateDir.dir, "progress.md"));
+                const gate = gateFor(sessionID);
                 const now = Date.now();
                 const shipLeft =
-                  gateState.shipUntil !== null && gateState.shipUntil > now
-                    ? `${Math.ceil((gateState.shipUntil - now) / 60_000)} min (${gateState.shipReason ?? ""})`
+                  gate.shipUntil !== null && gate.shipUntil > now
+                    ? `${Math.ceil((gate.shipUntil - now) / 60_000)} min (${gate.shipReason ?? ""})`
                     : "none";
                 const dashUrl = dashboard.url();
+                const dashOwned = dashboard.owned();
+                const dashText = dashUrl
+                  ? `active at ${dashUrl}${dashOwned ? "" : " (detached — owned by another session)"}`
+                  : "off";
                 const offPrefix = off ? "session off (memory only) — /compagnon on to resume; " : "";
                 await reply(
-                  `${offPrefix}compagnon: gate ${gateState.enabled ? "on" : "off"}, budget ${gateState.budget}/${MUTATION_BUDGET}, ship ${shipLeft}; ` +
-                    `dashboard ${dashUrl ? `active at ${dashUrl}` : "off"}; ` +
+                  `${offPrefix}compagnon: gate ${gate.enabled ? "on" : "off"}, budget ${gate.budget}/${MUTATION_BUDGET}, ship ${shipLeft}; ` +
+                    `dashboard ${dashText}; ` +
                     `state ${stateDir?.dir ?? "none"} (${active ? "active" : "inactive"}), pending ${pending ? "yes (pending decision)" : "no"}; ` +
                     `mode ${config.mode}, level ${config.level} (${levelSpec(config.level).name}).`,
                 );
@@ -347,8 +451,11 @@ export default Plugin.define({
                   return;
                 }
                 if (value === "off") {
+                  const detached = dashboard.url() !== null && !dashboard.owned();
                   dashboard.stop();
-                  await reply("compagnon dashboard: stopped.");
+                  await reply(
+                    `compagnon dashboard: stopped${detached ? " (detached — owned by another session)" : ""}.`,
+                  );
                   return;
                 }
                 await reply("compagnon dashboard: usage — /compagnon dashboard on|off.");
@@ -433,12 +540,14 @@ export default Plugin.define({
                 }
               }
               if (sub === "off") {
-                pendingQuizReports.delete(sessionID);
-                if (!offSessions.has(sessionID)) {
-                  offSessions.add(sessionID); // memory only
-                  turnBuffer.drain(sessionID); // discard unfinished capture
-                  lastQuestions.delete(sessionID);
-                  builder.cancel(sessionID); // stop a running builder, no report
+                offSessions.add(sessionID); // memory only
+                builder.cancel(sessionID); // stop a running builder, no report
+                turnBuffer.drain(sessionID); // discard unfinished capture
+                lastQuestions.delete(sessionID);
+                gateStates.delete(sessionID); // the gate is per session
+                approval.clearSession(sessionID);
+                for (const [formId, entry] of [...questionForms]) {
+                  if (entry.sid === sessionID) questionForms.delete(formId);
                 }
                 return;
               }
@@ -457,11 +566,11 @@ export default Plugin.define({
       console.warn("[compagnon] command registration failed:", error);
     }
 
-    // ---- Phase 4: deny-only permission gate (memory-only state) ----
+    // ---- Phase 4: deny-only permission gate (memory-only, per-session state) ----
     try {
       await ctx.permission.hook("evaluate", (event) => {
         try {
-          const reason = gatePermissionReason(gateState, event, {
+          const reason = gatePermissionReason(gateFor(event.sessionID), event, {
             cwd: ctx.location.directory,
             pkgDir: PKG_DIR,
             now: Date.now(),
@@ -483,25 +592,11 @@ export default Plugin.define({
 
     // ---- Phase 3: learning tools (warn-only; no-op bodies when off) ----
     try {
-      await registerLearningTools(ctx.tool, isOff, ctx.location.directory);
+      await registerLearningTools(ctx.tool, isOff, ctx.location.directory, (sid) =>
+        builder.isBuilderSession(sid),
+      );
     } catch (error) {
       console.warn("[compagnon] tool registration failed:", error);
-    }
-
-    // ---- Phase 1: prompt hook, one best-effort takeUnreported; no synthetic ----
-    try {
-      await ctx.session.hook("prompt", (event) => {
-        if (isOff(event.sessionID)) return; // takeUnreported no-op off
-        if (builder.isBuilderSession(event.sessionID)) return; // builder child
-        try {
-          const rows = takeUnreported(compagnonDir());
-          if (rows.length > 0) pendingQuizReports.set(event.sessionID, formatQuizReport(rows));
-        } catch {
-          // reporting is best-effort
-        }
-      });
-    } catch (error) {
-      console.warn("[compagnon] prompt hook registration failed:", error);
     }
 
     // ---- Phase 1: restoration on context, fresh read, no cache, silent ----
@@ -510,10 +605,14 @@ export default Plugin.define({
         if (isOff(event.sessionID)) return;
         if (builder.isBuilderSession(event.sessionID)) return;
         try {
-          const report = pendingQuizReports.get(event.sessionID);
-          if (report !== undefined) {
-            event.system.push({ type: "text", text: report });
-            pendingQuizReports.delete(event.sessionID);
+          // Dashboard quiz report first: it must arrive even when the profile is inactive.
+          try {
+            const rows = takeUnreported(compagnonDir());
+            if (rows.length > 0) {
+              event.system.push({ type: "text", text: formatQuizReport(rows) });
+            }
+          } catch {
+            // reporting is best-effort
           }
           const stateDir = discoverStateDir(ctx.location.directory); // no cache
           if (!stateDir) return;
@@ -553,27 +652,34 @@ export default Plugin.define({
         try {
           if (builder.isBuilderSession(event.sessionID)) return; // builder child
           if (isOff(event.sessionID)) return; // no-op off
-          let question: string | undefined;
-          if (event.tool === QUESTION_TOOL_NAME) {
-            const input = event.input;
-            const asked =
-              input !== null && typeof input === "object"
-                ? (input as { question?: unknown }).question
-                : undefined;
-            if (typeof asked === "string") {
-              question = asked;
-              lastQuestions.set(event.sessionID, asked);
-            }
-          }
           if (event.tool !== QUESTION_TOOL_NAME) return;
+          const question = questionTextFromInput(event.input); // native `questions[0].question`
+          if (question !== undefined) lastQuestions.set(event.sessionID, question);
           if (!executeAfterIsApproval(event)) return; // completed + real result + exact proof; not `event.input`
           if (event.status !== "completed") return; // narrow; `status:"error"` no
-          const key = questionApprovalKey(String(event.id)); // `question:${event.id}`; not a form ID
-          if (!approval.approveOnce(key, event.sessionID)) return; // dedupe exact key
+          const sid = event.sessionID;
+          const toolId = String(event.id);
+          const tracked = [...questionForms.entries()].find(
+            ([, entry]) => entry.toolId === toolId && entry.sid === sid,
+          );
+          // Same unified key as `form.created`'s `tool.id`, else the call id.
+          const key = questionApprovalKey(toolId);
+          if (approval.stepApproved(sid)) {
+            // `form.replied` already approved this response; remember the key so
+            // a replayed event cannot approve again after the flush.
+            approval.approveOnce(key, sid);
+            if (tracked) questionForms.delete(tracked[0]);
+            return;
+          }
+          if (!approval.approveOnce(key, sid)) {
+            if (tracked) questionForms.delete(tracked[0]);
+            return;
+          }
           approval.approveImplementationCheckpoint(
-            event.sessionID,
-            buildStepText(question ?? lastQuestions.get(event.sessionID), IMPLEMENT_THIS_STEP),
+            sid,
+            buildStepText(question ?? lastQuestions.get(sid), IMPLEMENT_THIS_STEP),
           ); // exact `Implement this step`
+          if (tracked) questionForms.delete(tracked[0]);
         } catch {
           // approval never breaks a tool call
         }
@@ -603,33 +709,73 @@ export default Plugin.define({
       console.warn("[compagnon] capture hook registration failed:", error);
     }
 
-    // ---- Phase 2: `form.replied` / `form.cancelled` AsyncIterable ----
+    // ---- Phase 2: `form.created` / `form.replied` / `form.cancelled` ----
     try {
       const formEvents = ctx.event.subscribe({
-        types: ["form.replied", "form.cancelled"],
+        types: ["form.created", "form.replied", "form.cancelled"],
         signal: formAbort.signal,
       });
       void (async () => {
         try {
           for await (const event of formEvents) {
             try {
-              const sid = event.data.sessionID; // form event `sessionID`
+              if (!sameLocation(event)) continue;
+              const type = (event as { type?: unknown }).type;
+              if (type === "form.created") {
+                const sid = formCreatedSessionId(event);
+                if (sid === undefined) continue;
+                if (isOff(sid)) continue; // no-op off
+                if (builder.isBuilderSession(sid)) continue; // builder child
+                if (!isQuestionFormCreated(event)) continue; // non-question forms are not approvals
+                const formId = questionFormId(event);
+                if (formId === undefined) continue;
+                const toolId = questionFormToolId(event);
+                const question = formCreatedQuestionText(event);
+                questionForms.set(formId, {
+                  sid,
+                  ...(toolId !== undefined ? { toolId } : {}),
+                  ...(question !== undefined ? { question } : {}),
+                });
+                continue;
+              }
+              const data = (event as { data?: Record<string, unknown> }).data;
+              const sid = data?.sessionID;
               if (typeof sid !== "string") continue;
               if (isOff(sid)) continue; // no-op off
               if (builder.isBuilderSession(sid)) continue; // builder child
-              if (event.type === "form.cancelled") continue; // no approval; do not revoke; cannot approve
-              if (event.type !== "form.replied") continue; // `form.created` not approval
-              if (!formRepliedIsApproval(event)) continue; // real `answer`; exact `Implement this step`
-              const answer = Object.values(event.data.answer ?? {}).find(
-                (value) => value === IMPLEMENT_THIS_STEP,
-              );
+              const formId = typeof data?.id === "string" ? data.id : "";
+              if (type === "form.cancelled") {
+                if (formId !== "") questionForms.delete(formId); // no approval; never revoke
+                continue;
+              }
+              if (type !== "form.replied") continue;
+              if (formId === "" || !questionForms.has(formId)) continue;
+              const entry = questionForms.get(formId);
+              if (!entry || entry.sid !== sid) continue; // never credit another session's form
+              // Unified key with `execute.after` when the form carries its tool id.
+              const key = entry.toolId !== undefined ? questionApprovalKey(entry.toolId) : formApprovalKey(formId);
+              if (approval.stepApproved(sid)) {
+                approval.approveOnce(key, sid); // remember the key; the form is spent
+                questionForms.delete(formId); // already approved by `execute.after`
+                continue;
+              }
+              if (!formRepliedIsApproval(event, new Set(questionForms.keys()))) {
+                questionForms.delete(formId); // the form is answered; it cannot approve anything else
+                continue;
+              }
+              const answer = Object.values(
+                (data?.answer as Record<string, unknown> | undefined) ?? {},
+              ).find((value) => value === IMPLEMENT_THIS_STEP);
               const step = buildStepText(
-                lastQuestions.get(sid),
+                entry.question ?? lastQuestions.get(sid),
                 typeof answer === "string" ? answer : IMPLEMENT_THIS_STEP,
               );
-              const key = formApprovalKey(String(event.data.id)); // `form:${id}`; not a tool CallID
-              if (!approval.approveOnce(key, sid)) continue; // dedupe exact key; `form.replied`+`execute.after`
-              approval.approveImplementationCheckpoint(sid, step); // NOT `form.cancelled`, NOT `form.created`
+              if (!approval.approveOnce(key, sid)) {
+                questionForms.delete(formId);
+                continue;
+              }
+              approval.approveImplementationCheckpoint(sid, step); // NOT `form.created`, NOT `form.cancelled`
+              questionForms.delete(formId);
             } catch {
               // form event never breaks the session
             }
@@ -652,6 +798,7 @@ export default Plugin.define({
         try {
           for await (const event of turnEvents) {
             try {
+              if (!sameLocation(event)) continue;
               const sid = event.data?.sessionID;
               if (typeof sid !== "string" || isOff(sid)) continue;
               if (builder.isBuilderSession(sid)) continue;
@@ -666,7 +813,7 @@ export default Plugin.define({
               }
               flushSession(sid, {
                 buffer: turnBuffer,
-                approval,
+                approval: flushApprovalFor(sid),
                 cwd: ctx.location.directory,
                 presentedQuizIds: presented,
                 isBuilderSession: builder.isBuilderSession,
@@ -693,12 +840,13 @@ export default Plugin.define({
         try {
           for await (const event of idleEvents) {
             try {
+              if (!sameLocation(event)) continue;
               const sid = event.data?.sessionID;
               if (typeof sid !== "string" || isOff(sid)) continue;
               if (builder.isBuilderSession(sid)) continue;
               flushSession(sid, {
                 buffer: turnBuffer,
-                approval,
+                approval: flushApprovalFor(sid),
                 cwd: ctx.location.directory,
                 presentedQuizIds: [],
                 isBuilderSession: builder.isBuilderSession,
@@ -731,13 +879,18 @@ export default Plugin.define({
         try {
           for await (const event of deleteEvents) {
             try {
+              if (!sameLocation(event)) continue;
               const sid = event.data?.sessionID;
               if (typeof sid !== "string") continue;
               offSessions.delete(sid);
               turnBuffer.drain(sid);
-              pendingQuizReports.delete(sid);
               builder.sessionDeleted(sid);
               lastQuestions.delete(sid);
+              gateStates.delete(sid);
+              approval.clearSession(sid);
+              for (const [formId, entry] of [...questionForms]) {
+                if (entry.sid === sid) questionForms.delete(formId);
+              }
             } catch {
               // deletion handling never breaks the session
             }
@@ -750,14 +903,15 @@ export default Plugin.define({
       console.warn("[compagnon] session deletion subscription failed:", error);
     }
 
-    // Phase 2/5/6 cleanup: abort subscriptions, clear buffers/listeners; Phase 8 off not implemented.
+    // Phase 2/5/6 cleanup: abort subscriptions, clear buffers/listeners; idempotent.
     return () => {
       formAbort.abort();
       phase5Abort.abort();
       phase6Abort.abort();
       turnBuffer.clear();
       lastQuestions.clear();
-      pendingQuizReports.clear();
+      questionForms.clear();
+      gateStates.clear();
       offSessions.clear();
       builder.cleanup();
       dashboard.cleanup();

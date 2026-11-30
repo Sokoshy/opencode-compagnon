@@ -1,10 +1,10 @@
 ---
 name: compagnon
-description: Activate or resume learning-first development where you design and validate while the AI writes the code. Use when asked to learn while building, to turn on or resume learning mode, or when the work needs Build, Design and Implementation checkpoints with notes kept in .compagnon/. Covers one-time onboarding, state discovery, resuming pending decisions, and task-sized cadence. A local progress dashboard with flashcards and spaced repetition is available once the extension is loaded.
+description: Activate or resume learning-first development where you design and validate while the AI writes the code. Use when asked to learn while building, to turn on or resume learning mode, or when the work needs Build, Design and Implementation checkpoints with notes kept in .compagnon/. Covers one-time onboarding, state discovery, resuming pending decisions, and task-sized cadence. A local progress dashboard with flashcards and spaced repetition is available after `/compagnon dashboard on`.
 disable-model-invocation: true
 ---
 
-# pi-compagnon — learn by building
+# compagnon — learn by building
 
 Activate learning mode in the main conversation. Read [behavior.md](behavior.md)
 and follow it throughout normal development, not just during this command.
@@ -14,22 +14,26 @@ Offer possible approaches only when they ask for help or are stuck, then return
 the decisions to them. Learning and learner control take priority over build speed.
 An ordinary build request in this mode retains that loop;
 only an explicit request to skip or pause bypasses it.
-Do not switch to a subagent or require manual coding by default.
+Do not hand the learner's design work to a subagent or require manual coding by
+default; the plugin's `compagnon-builder` is used only after an approved
+Implementation checkpoint.
 
-In pi this skill is invoked as `/skill:compagnon`. The extension also provides
-the `/compagnon` commands (`learn`, `status`, `gate on|off`, and more as they
-ship: `pause`, `resume`, `level`, `ship`, `reset`, `mode`, `dashboard`,
-`builder`); `/compagnon learn` simply dispatches this skill. If the extension
-is not loaded, everything here still happens through this skill and chat.
+In OpenCode, invoke the `compagnon` skill (the user can also run
+`/compagnon learn`). The extension provides the `/compagnon` commands (`learn`,
+`status`, `gate on|off`, `pause`, `resume`, `level`, `ship`, `reset`, `mode`,
+`dashboard`); there is no `builder` subcommand. `/compagnon learn` dispatches
+this skill. If the extension is not loaded, everything here still happens
+through this skill and chat.
 
 ## Tools
 
 - Read these guides and the learner's notes with `read`. Never print a file with a
   shell `cat`.
-- Discover optional learner-state files with `fffind` before reading them; pi has no
-  separate glob step. A missing `.compagnon/` directory is normal first-time setup,
-  not an error. Look for the specific file you need; never run `ls` on a directory
-  that may not exist, and never hide a real read failure behind a conditional.
+- Discover optional learner-state files with `glob` (paths) or `read` (one known
+  file) before loading them. A missing `.compagnon/` directory is normal
+  first-time setup, not an error. Look for the specific file you need; never run
+  `ls` on a directory that may not exist, and never hide a real read failure
+  behind a conditional.
 - Use `grep` when you only need matching lines from the notes instead of loading a
   whole file.
 - Create and update state with the normal file tools (`write`, `edit`). The notes
@@ -50,16 +54,18 @@ create `.compagnon/` at the Git root, or current directory without Git. Do not u
 state from a parent repository, another worktree, or the installed plugin folder.
 Do not follow symlinked state directories or files; explain the issue instead.
 
-Test one level at a time with `fffind` for the files you need
+Test one level at a time with `glob` for the files you need
 (`.compagnon/profile.md`, `.sensible-vibes/profile.md`) instead of listing
 directories. Stop at the first candidate you find, even if it turns out to be
 incomplete or unreadable.
 
 ## Resume, or start onboarding
 
-Nothing restores automatically in this phase: there is no session hook, so a fresh
-session does not reload the notes by itself. Restoration happens when this skill is
-invoked.
+When the extension is loaded, it adds a compact pointer message to the context
+on every turn while the profile is active: the state directory, the skill path,
+and the instruction to read the notes and look for pending decisions. That
+pointer is not a substitute for reading: `progress.md` and `profile.md` are
+still the source of truth, and a pending checkpoint is never an approval.
 
 - If `profile.md` exists, read it, `project-map.md`, and `domain-map.md` when it
   exists. When the profile's `Domain` is anything other than `software
@@ -81,7 +87,7 @@ invoked.
 - If no profile exists, read [onboarding.md](onboarding.md) and run onboarding.
   Use [state-templates.md](state-templates.md) when creating state.
 
-Invoking `/skill:compagnon` again resets nothing: it resumes. If context was
+Invoking the `compagnon` skill again resets nothing: it resumes. If context was
 compacted and you are unsure whether a decision is pending, re-read `progress.md`
 before acting.
 
@@ -142,16 +148,17 @@ deletes notes.
 
 ## Scope of this phase
 
-When the extension is loaded, learning state restores automatically at session
-start and after compaction, and an optional mechanical gate (off by default,
-`/compagnon gate on`) can block writes until an Implementation checkpoint is
-approved. A local progress dashboard (default `http://127.0.0.1:4747`, started by
-the extension) shows the live lesson, due flashcards, and quiz history; in
-interactive sessions it opens automatically once per session. Review cards can
-also run in chat with the `compagnon-review` skill. When the extension is NOT
-loaded, the skill works alone in plain chat. There are no
-external dependencies: no Context7, no Python, no MCP server, no remote
-service.
+When the extension is loaded, a compact pointer to the notes is added to each
+context while the profile is active, and a compaction reminder preserves pending
+decisions. An optional mechanical gate is **off by default, per session**; the
+learner can arm it with `/compagnon gate on`, and it then blocks writes until an
+Implementation checkpoint is approved. A local progress dashboard (default
+`http://127.0.0.1:4747`) shows the live lesson, due flashcards, and quiz history;
+it starts **only** when the learner runs `/compagnon dashboard on` (the browser
+opens at that moment if `dashboard.autoOpen` is true). Review cards can also run
+in chat with the `compagnon-review` skill. When the extension is NOT loaded, the
+skill works alone in plain chat. There are no external dependencies: no
+Context7, no Python, no MCP server, no remote service.
 
 After setup, continue the learner's build task with the loop in
 [behavior.md](behavior.md). If no task was given, ask what they want to build or

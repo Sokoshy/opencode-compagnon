@@ -1,8 +1,8 @@
 # 02 — Commande `/compagnon`, outils d'apprentissage et `question`
 
-Cette page décrit le contrat observable de la commande `/compagnon`, des trois outils `compagnon_*` et du checkpoint d'implémentation basé sur l'outil natif `question`. Elle suit le code de `src/index.ts`, `src/learning.ts`, `src/question.ts`, `src/gate.ts`, `skills/compagnon/behavior.md` et les tests `tests/command.test.ts`, `tests/tools.test.ts`, `tests/question.test.ts`. En cas d'écart, le code fait foi.
+Cette page décrit le contrat observable de la commande `/compagnon`, des trois outils `compagnon_*` et du checkpoint d'implémentation basé sur l'outil natif `question`. Elle suit le code de `src/index.ts`, `src/learning.ts`, `src/question.ts`, `src/gate.ts`, `skills/compagnon/behavior.md` et les tests `tests/command.test.ts`, `tests/tools.test.ts`, `tests/question.test.ts`, `tests/off.test.ts`. En cas d'écart, le code fait foi.
 
-Renvois : [01-architecture.md](01-architecture.md) pour le découpage des modules, [03-state-capture-dashboard.md](03-state-capture-dashboard.md) pour l'état, la capture et le dashboard, [04-gate-builder-security.md](04-gate-builder-security.md) pour le gate, le builder et le shape-check.
+Renvois : [01-architecture.md](01-architecture.md), [03-state-capture-dashboard.md](03-state-capture-dashboard.md), [04-gate-builder-security.md](04-gate-builder-security.md), [06-review-fixes.md](06-review-fixes.md).
 
 ## 1. La commande `/compagnon`
 
@@ -19,18 +19,18 @@ Elle est toujours enregistrée, même quand la session est « off ». La sous-co
 | Forme | Effet | Persistance | Session off |
 |---|---|---|---|
 | `/compagnon` | Aucun effet, aucune réponse (no-op silencieux). | Aucune. | Autorisé mais silencieux. |
-| `/compagnon learn [texte]` | Renvoie un prompt dans la même session avec le texte situé après `learn`, les `files`/`agents`/`skills` d'origine, et le skill `compagnon` ajouté s'il manque. | Aucune écriture par la commande ; l'agent peut ensuite écrire `.compagnon/`. | Ignoré silencieusement. |
-| `/compagnon status` | Répond avec gate, budget, ship restant, URL dashboard, état découvert, profil actif/inactif, décision pendante, mode et niveau. | Lecture seule. | Fonctionne ; la réponse commence par `session off (memory only) — /compagnon on to resume; `. |
-| `/compagnon gate on\|off` | Arme ou désarme le gate de permissions en mémoire. | Mémoire seulement (`gateState`) ; `config.json` n'est pas modifié. | Ignoré silencieusement. |
+| `/compagnon learn [texte]` | Renvoie un prompt dans la même session avec le texte après `learn`, les `files`/`agents` d'origine, et le skill `compagnon` ajouté s'il manque. | Aucune écriture par la commande ; l'agent peut ensuite écrire `.compagnon/`. | Ignoré silencieusement. |
+| `/compagnon status` | Répond avec gate/budget/ship de la session, URL dashboard (et `detached`), état découvert, profil actif/inactif, décision pendante, mode et niveau. | Lecture seule. | Fonctionne ; la réponse commence par `session off (memory only) — /compagnon on to resume; `. |
+| `/compagnon gate on\|off` | Arme ou désarme le gate de **cette session** en mémoire. | Mémoire seulement (`gateStates`) ; `config.json` n'est pas modifié. | Ignoré silencieusement. |
 | `/compagnon level 0..5` | Change le niveau du dial et synchronise le mode. | `~/.compagnon/config.json` (`level`), sauvegarde atomique. | Ignoré silencieusement. |
 | `/compagnon mode sidecar\|inline\|light\|off` | Change le mode et synchronise le niveau. | `~/.compagnon/config.json` (`mode`), sauvegarde atomique. | Ignoré silencieusement. |
-| `/compagnon ship [minutes] <raison>` | Désarme temporairement le gate pendant `minutes` (défaut 10) avec une raison obligatoire. | Mémoire seulement (`shipUntil`, `shipReason`). | Ignoré silencieusement. |
+| `/compagnon ship [minutes] <raison>` | Désarme temporairement le gate de la session pendant `minutes` (défaut 10, plafond 24 h) avec une raison obligatoire. | Mémoire seulement (`shipUntil`, `shipReason` de la session). | Ignoré silencieusement. |
 | `/compagnon pause` | Écrit `Learning mode: paused` dans le `profile.md` du projet. | Projet : `.compagnon/profile.md`. | Ignoré silencieusement. |
-| `/compagnon resume` | Écrit `Learning mode: active`, puis envoie un rappel synthétique pour re-présenter un checkpoint en attente. | Projet : `.compagnon/profile.md` ; le rappel est un `ctx.session.synthetic` de description `compagnon-resume`. | Ignoré silencieusement. |
-| `/compagnon reset` | Prévisualise les notes à réinitialiser et affiche une empreinte ; ne touche à rien. | Aucune écriture (lecture seule). | Ignoré silencieusement. |
+| `/compagnon resume` | Écrit `Learning mode: active`, puis envoie un rappel synthétique pour re-présenter un checkpoint en attente. | Projet : `profile.md` ; rappel `ctx.session.synthetic` (`compagnon-resume`). | Ignoré silencieusement. |
+| `/compagnon reset` | Prévisualise les notes à réinitialiser et affiche une empreinte ; ne touche à rien. | Aucune écriture. | Ignoré silencieusement. |
 | `/compagnon reset <empreinte>` | Vérifie l'empreinte, sauvegarde puis remplace `profile.md`, `progress.md`, `project-map.md`. | Projet : notes + `backups/reset-<ISO>-<rand>/`. | Ignoré silencieusement. |
-| `/compagnon dashboard on\|off` | Démarre ou arrête le dashboard HTTP local. | URL et serveur en mémoire ; `config.dashboard.port`/`autoOpen` sont lus au setup. | Fonctionne (y compris `off`). |
-| `/compagnon off` | Coupe l'apprentissage pour cette session : hooks, tools, gate, builder. | Mémoire seulement (`offSessions`) ; le disque n'est pas touché. | Idempotent. |
+| `/compagnon dashboard on\|off` | Démarre ou arrête le dashboard HTTP local. | URL et serveur en mémoire ; `config.dashboard.port`/`autoOpen` sont lus au setup. | Fonctionne (y compris off). |
+| `/compagnon off` | Coupe l'apprentissage pour cette session : hooks, tools, gate, builder, capture, approvals. | Mémoire seulement (`offSessions`) ; le disque n'est pas touché. | Idempotent. |
 | `/compagnon on` | Réactive l'apprentissage pour cette session. | Mémoire seulement. | Fonctionne. |
 
 Le filtre « off » est appliqué avant tout handler. La liste autorisée en off est exactement : `""` (sans argument), `off`, `on`, `status`, `dashboard`. Toute autre sous-commande est ignorée sans message d'erreur, y compris `gate`, `level`, `mode`, `ship`, `pause`, `resume`, `reset` et `learn`. Les sous-commandes interdites ne produisent donc ni effet ni réponse d'usage.
@@ -50,13 +50,13 @@ Le filtre « off » est appliqué avant tout handler. La liste autorisée en off
 La réponse contient, dans cet ordre :
 
 - le préfixe off éventuel ;
-- `gate on|off` et `budget <n>/10` ;
+- `gate on|off` et `budget <n>/10` pour la session courante ;
 - `ship none` ou `ship <minutes> min (<raison>)` ;
-- `dashboard off` ou `dashboard active at <url>` ;
+- `dashboard off`, `dashboard active at <url>`, ou `dashboard active at <url> (detached — owned by another session)` ;
 - `state <dir|none> (active|inactive)`, `pending no` ou `pending yes (pending decision)` ;
 - `mode <mode>`, `level <n> (<nom>)`.
 
-Le répertoire d'état est découvert à chaque appel par `discoverStateDir(ctx.location.directory)`. Le profil est actif si `profileIsActive` accepte le fichier ; une décision est pendante si `progress.md` contient une ligne de titre `##` commençant par `Pending` (insensible à la casse), par exemple `## Pending decision`.
+Le répertoire d'état est découvert à chaque appel par `discoverStateDir(ctx.location.directory)`. Le profil est actif si `profileIsActive` accepte le fichier ; une décision est pendante si `progress.md` contient un titre `##` commençant par `Pending` (insensible à la casse), par exemple `## Pending decision`.
 
 #### `gate on|off`
 
@@ -66,7 +66,7 @@ Valeurs acceptées : `on` et `off`, insensibles à la casse. Toute autre valeur 
 compagnon gate: usage — /compagnon gate on|off.
 ```
 
-Le gate démarre toujours désarmé au setup (`createGateState(false)`), même si `config.json` contient `"gate": "on"` : ce champ n'est pas lu pour armer le gate. `gate` ne persiste rien. Une session off ignore la commande.
+Le gate démarre toujours désarmé au setup (`createGateState(false)`), même si `config.json` contient `"gate": "on"` : ce champ n'est pas lu pour armer le gate. `gate` ne persiste rien et n'affecte que la session courante ; les autres sessions gardent leur propre état. Une session off ignore la commande. `/compagnon off` supprime l'état de gate de la session ; après `on`, le gate reste off jusqu'à un nouveau `gate on`.
 
 #### `level 0..5`
 
@@ -76,7 +76,7 @@ Valeur valide : entier de 0 à 5. Toute autre valeur (vide, texte, `1.5`, `6`) r
 compagnon level: usage — /compagnon level 0..5.
 ```
 
-La commande met à jour `config.level`, synchronise la paire niveau/mode, puis sauvegarde `config.json`. La synchronisation ne touche ni pause/resume ni le gate :
+La commande met à jour `config.level`, synchronise la paire niveau/mode, puis sauvegarde `config.json`. Si la sauvegarde échoue, l'ancien `level`/`mode` est restauré en mémoire et la commande répond `compagnon level: not saved.` La synchronisation ne touche ni pause/resume ni le gate :
 
 - niveau 0 → mode `off` ;
 - niveau > 0 avec mode `off` → mode `sidecar`.
@@ -102,7 +102,7 @@ Valeurs acceptées : `sidecar`, `inline`, `light`, `off`. Toute autre valeur ré
 compagnon mode: usage — /compagnon mode sidecar|inline|light|off.
 ```
 
-La commande met à jour `config.mode`, synchronise la paire niveau/mode, puis sauvegarde `config.json` :
+La commande met à jour `config.mode`, synchronise la paire niveau/mode, puis sauvegarde `config.json`. Si la sauvegarde échoue, l'ancienne paire est restaurée en mémoire et la commande répond `compagnon mode: not saved.`
 
 - mode `off` → niveau 0 ;
 - mode enseignant (`sidecar`, `inline`, `light`) avec niveau 0 → niveau 1.
@@ -123,7 +123,9 @@ Sans raison :
 compagnon ship: usage — /compagnon ship [minutes] <reason> (reason required).
 ```
 
-`ship` ne change pas `enabled` : il désarme temporairement les refus du gate, il ne l'arme pas. La raison et l'échéance restent en mémoire. `gate.ts` borne la durée réelle à 24 h et retombe sur 10 minutes si la valeur reçue n'est pas strictement positive ; la réponse de la commande affiche la valeur demandée, pas la valeur après bornage (voir §6).
+La durée est calculée **avant** l'appel : une valeur non strictement positive retombe sur 10 minutes, une valeur supérieure à 1440 minutes est plafonnée à 24 h. La réponse affiche donc la durée effective (`ship: open for <minutes> minute(s)`), pas la valeur brute demandée.
+
+`ship` ne change pas `enabled` : il désarme temporairement les refus du gate de la session, il ne l'arme pas. La raison et l'échéance restent en mémoire. La réponse précise `Gate stays on|off`.
 
 #### `pause` et `resume`
 
@@ -139,7 +141,7 @@ Sinon, `setLearningModeLine` remplace ou insère une ligne `Learning mode: pause
 Could not update profile.md.
 ```
 
-`pause` répond que les checkpoints sont arrêtés et que notes/deck sont conservés. `resume` répond que le mode est actif, puis envoie un `ctx.session.synthetic` demandant de relire `progress.md` et de re-présenter le checkpoint en attente. Ce rappel synthétique n'est pas une approbation : pause et resume ne touchent ni le gate ni le budget. `pause` ne désinstalle pas les tools et n'empêche pas un appel direct à `compagnon_*` ; elle rend le profil inactif pour la restauration et le contexte.
+`pause` répond que les checkpoints sont arrêtés et que notes/deck sont conservés. `resume` répond que le mode est actif, puis envoie un `ctx.session.synthetic` demandant de relire `progress.md` et de re-présenter le checkpoint en attente. Ce rappel synthétique n'est pas une approbation : pause et resume ne touchent ni au gate ni au budget. `pause` ne désinstalle pas les tools et n'empêche pas un appel direct à `compagnon_*` ; elle rend le profil inactif pour la restauration et le contexte.
 
 #### `reset`
 
@@ -180,17 +182,27 @@ Une empreinte d'un autre projet ou d'un état modifié est refusée avant toute 
 Dashboard: <url>
 ```
 
-ou, en cas d'échec :
+ou, si une autre session sert déjà le même BUILD :
+
+```text
+Dashboard: <url> (detached — owned by another session).
+```
+
+En cas d'échec :
 
 ```text
 Dashboard unavailable.
 ```
 
-Il peut aussi ouvrir le navigateur si `config.dashboard.autoOpen` est vrai et si l'URL a changé. `dashboard off` arrête le serveur et répond :
+Il ouvre le navigateur **seulement lors de cette commande**, si `config.dashboard.autoOpen` est vrai et si l'URL a changé (ou qu'aucune URL n'existait). Un `on` répété sur la même URL ne rouvre pas le navigateur.
+
+`dashboard off` arrête le serveur possédé et répond :
 
 ```text
 compagnon dashboard: stopped.
 ```
+
+Si l'URL appartenait à une autre session, la réponse précise `stopped (detached — owned by another session)` et le serveur étranger n'est pas fermé : seule la référence locale est oubliée.
 
 Sans argument valide :
 
@@ -198,7 +210,7 @@ Sans argument valide :
 compagnon dashboard: usage — /compagnon dashboard on|off.
 ```
 
-Le dashboard reste disponible quand la session est off. Il n'est jamais démarré au setup ni à la création d'une session. `config.dashboard.port` et `autoOpen` sont lus une fois au setup ; modifier `config.json` à la main demande un `/reload`.
+Le dashboard reste disponible quand la session est off. Il n'est jamais démarré au setup, à la création d'une session, ni par un hook. `config.dashboard.port` et `autoOpen` sont lus une fois au setup ; modifier `config.json` à la main demande un `/reload`.
 
 #### `off` et `on`
 
@@ -206,7 +218,7 @@ Le dashboard reste disponible quand la session est off. Il n'est jamais démarr�
 
 - ajoute `sessionID` à `offSessions` ;
 - vide le buffer de capture de la session ;
-- supprime les rapports de quiz en attente et la dernière question mémorisée ;
+- supprime la dernière question mémorisée, l'état de gate de la session, les approvals et les formulaires `question` suivis ;
 - annule un builder actif (interruption et suppression de l'enfant) sans rapport ;
 - ne touche pas au disque, au dashboard, au deck ni aux notes.
 
@@ -214,22 +226,22 @@ Le dashboard reste disponible quand la session est off. Il n'est jamais démarr�
 
 ## 2. Outils d'apprentissage
 
-`registerLearningTools(ctx.tool, isOff, ctx.location.directory)` enregistre exactement trois tools :
+`registerLearningTools(ctx.tool, isOff, ctx.location.directory, isDenied)` enregistre exactement trois tools :
 
 | Tool | Rôle |
 |---|---|
 | `compagnon_lesson` | Ouvrir (`create`) ou fermer (`complete`) une leçon sur le deck partagé. |
 | `compagnon_items` | Ajouter notes, quiz, flashcards et changements à une leçon live. |
-| `compagnon_answer` | Faire corriger un quiz ou planifier une flashcard par le deck. |
+| `compagnon_answer` | Faire corriger un quiz et/ou planifier une flashcard par le deck. |
 
 Caractéristiques communes :
 
 - `input.type: "object"` et `additionalProperties: false` pour les trois schémas ;
 - résultat structurel `{ content, metadata? }`, où `content` est `[{ type: "text", text }]` ;
-- `metadata` porte les identifiants et les compteurs ; il n'y a **pas** de `details`, pas de `isError`, et aucune exception ne remonte ;
+- `metadata` porte les identifiants et les compteurs ; pas de `details`, pas de `isError`, aucune exception ne remonte ;
 - toute erreur (deck, entrée inconnue, identifiant absent) est convertie en texte doux dans `content` ;
-- si la session est off, le tool renvoie `compagnon off for this session.` sans metadata et sans écrire sur le disque ;
-- l'enregistrement reste global : le filtre off est évalué à chaque exécution avec `context.sessionID`.
+- si la session est off **ou** si c'est une session builder, le tool renvoie `compagnon off for this session.` sans metadata et sans écrire sur le disque ;
+- l'enregistrement reste global : le filtre est évalué à chaque exécution avec `context.sessionID`.
 
 ### 2.1 `compagnon_lesson`
 
@@ -273,12 +285,7 @@ Comportement :
 - `action: "complete"` exige `lesson_id` à l'exécution. Utilise `summary`, `changes`, `concepts`. `concepts` sert au contrôle de couverture : chaque concept sans flashcard portant ce tag produit un `Coverage warning`.
 - Une action inconnue répond `Unknown action "<action>". Use "create" or "complete".`
 
-Métadonnées :
-
-| Cas | `metadata` |
-|---|---|
-| `create` | `{ lesson_id, title, project }` |
-| `complete` | `{ lesson_id, score: { answered, correctFirstTry, total }, cards, uncovered_concepts }` |
+Métadonnées : `create` → `{ lesson_id, title, project }` ; `complete` → `{ lesson_id, score: { answered, correctFirstTry, total }, cards, uncovered_concepts }`.
 
 Textes : `Lesson ready (<id>): <titre>` et `Lesson complete (<id>): score <correctFirstTry>/<total>, cards <n>.` (+ warning éventuel).
 
@@ -365,7 +372,7 @@ Comportement :
 
 - `lesson_id` est obligatoire ; vide ou absent → `` `lesson_id` is required. Call `compagnon_lesson` first. ``.
 - `lesson_id` inconnu → `Unknown lesson_id "<id>". Call compagnon_lesson first.` (erreur douce, pas `isError`).
-- `notes`, `quiz` et `flashcards` sont **ajoutés** à la leçon. `summary` et `changes` sont **remplacés** quand ils sont fournis (`lesson.summary = ...`, `lesson.changes = ...`), pas concaténés.
+- `notes`, `quiz` et `flashcards` sont **ajoutés** à la leçon. `summary` et `changes` sont **remplacés** quand ils sont fournis, pas concaténés.
 - Les tableaux sont tronqués côté handler à 50 notes, 50 quiz, 100 flashcards et 100 changements ; le schéma doit déjà les borner.
 - Un quiz exige une question, 2 à 4 options et un `answer_index` entier dans l'intervalle ; le runtime vérifie au moins 2 options et l'index, le maximum de 4 est porté par le schéma.
 - Chaque flashcard exige `front` et `back` non vides ; chaque note exige `title` et `body` non vides.
@@ -389,23 +396,19 @@ Schéma d'entrée (aucun champ requis) :
 }
 ```
 
-Comportement, dans cet ordre :
+Comportement :
 
 1. Si `quiz_id` est non vide → `answerQuiz(deck, { quiz_id, chosen_index, source: "agent" })`.
-   - `chosen_index` doit être un entier ; sinon la valeur de repli est `chosen_index ?? -1`, puis `-1` si ce n'est pas un nombre.
+   - `chosen_index` doit être un entier ; sinon la valeur de repli est `-1`.
    - Un index hors intervalle produit une erreur douce : `chosen_index must be between 0 and <n-1>.`
    - La correction est faite par `deck.ts` ; le tool ne juge jamais lui-même. Une mauvaise réponse crée au plus une flashcard de rattrapage, due dans 10 minutes.
-2. Sinon, si `card_id` est non vide et `grade` vaut exactement `again`, `hard`, `good` ou `easy` → `gradeCard`.
-3. Sinon → ``pass: nothing to grade (need `quiz_id`+`chosen_index`, or `card_id`+`grade`).``
+2. Si `card_id` est non vide et `grade` vaut exactement `again`, `hard`, `good` ou `easy` → `gradeCard`.
+3. Les deux peuvent être fournis **dans le même appel** : un quiz et une carte sont notés indépendamment, et l'échec de l'un ne masque pas le résultat de l'autre.
+4. Si rien n'est notable → ``pass: nothing to grade (need `quiz_id`+`chosen_index`, or `card_id`+`grade`).``
 
 Une erreur de deck (quiz/card inconnu) est renvoyée en texte doux. `compagnon_answer` ne fait aucun appel LLM et ne note pas les cartes lui-même : `answerQuiz` et `gradeCard` sont les seuls chemins de notation.
 
-Métadonnées :
-
-| Cas | `metadata` |
-|---|---|
-| Quiz | `{ correct, chosen, correct_index, correct_answer, explanation, created_flashcard, lesson_score }` |
-| Carte | `{ card_id, next_due, interval_days }` |
+Métadonnées : quiz → `{ correct, chosen, correct_index, correct_answer, explanation, created_flashcard, lesson_score, quiz_id }` ; carte → `{ card_id, next_due, interval_days, grade }`. Les deux blocs sont fusionnés quand les deux notations réussissent.
 
 Textes : `Correct. <réponse>` / `Not correct. Correct answer: <réponse>` et `Graded <card_id> <grade>; next due <ISO>.`
 
@@ -429,9 +432,7 @@ Ajouter des items :
 {
   "lesson_id": "lesson_abc123",
   "summary": "Les hooks commencent par l'état",
-  "notes": [
-    { "title": "Effet", "body": "S'exécute après le rendu" }
-  ],
+  "notes": [{ "title": "Effet", "body": "S'exécute après le rendu" }],
   "quiz": [
     {
       "question": "Quand useEffect s'exécute-t-il ?",
@@ -469,16 +470,10 @@ Fermer une leçon :
 }
 ```
 
-Répondre à un quiz :
+Répondre à un quiz et noter une carte dans le même appel :
 
 ```json
-{ "quiz_id": "quiz_abc123", "chosen_index": 1 }
-```
-
-Noter une flashcard :
-
-```json
-{ "card_id": "card_abc123", "grade": "good" }
+{ "quiz_id": "quiz_abc123", "chosen_index": 1, "card_id": "card_abc123", "grade": "good" }
 ```
 
 ## 3. `question` natif et approbation exacte
@@ -487,7 +482,7 @@ Noter une flashcard :
 
 Le plugin n'enregistre pas de tool `compagnon_question` et n'enveloppe pas l'outil natif. Il utilise l'outil `question` fourni par OpenCode (`QUESTION_TOOL_NAME = "question"`). Les tests vérifient l'absence de `compagnon_question` dans les sources et les skills, et l'absence de `ctx.tool.transform` dans `question.ts`.
 
-Le contrat demandé au modèle est porté par le skill `compagnon` (description et contenu) ; `QUESTION_SYSTEM` est ajouté au contexte d'une session active et non off. Il n'est pas validé runtime par le plugin : les constantes `MAX_HEADER_LENGTH = 12`, `MIN_OPTIONS = 2` et `MAX_OPTIONS = 4` décrivent le contrat, mais c'est l'outil natif qui présente le formulaire.
+Le contrat demandé au modèle est porté par le skill `compagnon` et par `QUESTION_SYSTEM`, poussé dans le contexte d'une session active et non off. Il n'est pas validé runtime par le plugin : `MAX_HEADER_LENGTH = 12`, `MIN_OPTIONS = 2` et `MAX_OPTIONS = 4` décrivent le contrat, mais c'est l'outil natif qui présente le formulaire.
 
 ### 3.2 Libellés et forme du checkpoint
 
@@ -508,49 +503,60 @@ Règles d'usage :
 
 - une seule question par appel ;
 - le checkpoint d'implémentation affiche le titre `Present this step` puis l'option exacte `Implement this step` ; `Present this step` seul n'approuve jamais ;
-- le libellé combiné `Present this step → Implement this step` est le nom du checkpoint, pas une valeur d'approbation ; il ne doit pas être confondu avec la valeur exacte ;
+- le libellé combiné `Present this step → Implement this step` est le nom du checkpoint, pas une valeur d'approbation ;
 - `Confirm and continue` confirme le design et ne donne aucun budget d'écriture ;
 - `Discuss` ouvre la discussion et n'approuve rien ;
-- `Type something.` est l'option de texte libre du formulaire natif ; le texte libre n'approuve pas ;
-- sans UI, le modèle bascule sur le fallback texte : options numérotées, fin de tour, attente d'une réponse explicite. Le texte de fallback (`FALLBACK_TEXT`) ne compte jamais comme réponse, et cancel/dismiss ne vaut pas approbation.
+- `Type something.` est l'option de texte libre ; le texte libre n'approuve pas (sauf s'il vaut exactement la chaîne d'approbation, voir §6) ;
+- sans UI, le modèle bascule sur le fallback texte : options numérotées, fin de tour, attente d'une réponse explicite. `FALLBACK_TEXT` ne compte jamais comme réponse, et cancel/dismiss ne vaut pas approbation.
 
 ### 3.3 Ce qui approuve
 
-Deux chemins seulement peuvent produire une approbation.
+Trois surfaces participent, mais deux chemins seulement produisent une approbation.
 
-**A. `form.replied` avec la valeur exacte**
+**A. `form.created` identifie le formulaire (n'approuve pas)**
 
-L'événement doit être de type `form.replied`. Son `data.answer` doit être un objet non tableau, et au moins une de ses valeurs doit être exactement la chaîne :
+`form.created` enregistre un formulaire dans `questionForms` si :
+
+- l'événement vient de la même location que le plugin ;
+- `data.form.metadata.kind === "question"` ;
+- `data.form.id` est une chaîne non vide ;
+- la session est active et non builder.
+
+`metadata.tool.id` est mémorisé quand il est présent. `form.created` ne déclenche jamais `approveImplementationCheckpoint`.
+
+**B. `form.replied` avec la valeur exacte**
+
+L'événement doit être `form.replied`, son `data.id` doit correspondre à un formulaire **suivi** de la **même session**, et `data.answer` doit être un objet non tableau dont au moins une valeur est exactement :
 
 ```text
 Implement this step
 ```
 
-La comparaison est stricte : pas de trim, pas de casse différente, pas de sous-chaîne. `Present this step`, `Present this step → Implement this step`, `Implement`, `implement this step`, ` Implement this step` et `Implement this step ` sont refusés.
+La comparaison est stricte : pas de trim, pas de casse différente, pas de sous-chaîne. `Present this step`, `Present this step → Implement this step`, `Implement`, `implement this step`, ` Implement this step` et `Implement this step ` sont refusés. `form.created`, `form.cancelled`, un formulaire non suivi et un formulaire d'une autre session n'approuvent jamais.
 
-**B. `execute.after` avec une preuve `Tool.Result` exacte**
+**C. `execute.after` avec une preuve `Tool.Result` exacte**
 
 L'événement doit avoir :
 
 - `event.tool === "question"` ;
 - `event.status === "completed"` ;
 - un `event.result` réel, non `null` et non `undefined` ;
-- une valeur exactement `Implement this step` dans l'une des surfaces autorisées du résultat :
+- une valeur exactement `Implement this step` dans l'une des surfaces autorisées :
   - `result` lui-même s'il est une chaîne ;
-  - `result.output` si c'est une chaîne ;
-  - `result.content` si c'est une chaîne ;
-  - un élément de `result.content` de forme `{ type: "text", text: "Implement this step" }` ;
-  - une valeur de `result.metadata` (objet non tableau).
+  - `result.output` si c'est une chaîne, ou `result.output.answers` au format natif `string[][]` aplati ;
+  - `result.content` si c'est une chaîne, ou un élément `{ type: "text", text: "Implement this step" }` ;
+  - `result.metadata` : `metadata.answers` (`string[][]`) ou une valeur exacte.
 
-Le chemin `execute.after` ne prouve jamais l'approbation par `event.input`, par `event.id`, par `event.effect`/`event.message`, ni par un `status: "completed"` seul. Les champs inventés `answer`, `answers`, `value`, `selected`, `choice` et `details` ne sont pas lus. Un `status: "error"` est refusé. Le texte de la question (`event.input.question`) sert uniquement à construire le texte de l'étape envoyée au builder ; il ne prouve pas l'approbation.
+Le chemin `execute.after` ne prouve jamais l'approbation par `event.input`, par `event.id` seul, par `event.effect`/`event.message`, ni par un `status: "completed"` seul. Les champs inventés `answer`, `answers`, `value`, `selected`, `choice` et `details` ne sont pas lus. Un `status: "error"` est refusé. Le texte de la question (`event.input.questions[0].question`, sinon `event.input.question`) sert uniquement à construire le texte de l'étape envoyée au builder.
 
 ### 3.4 Ce qui n'approuve pas
 
 | Entrée | Approbation |
 |---|---|
-| `form.created` | Non. |
-| `form.cancelled` (cancel/dismiss) | Non ; ne révoque pas une approbation déjà accordée, mais ne peut pas approuver. |
+| `form.created` | Non ; identifie seulement le formulaire. |
+| `form.cancelled` (cancel/dismiss) | Non ; ne révoque pas une approbation déjà accordée. |
 | `form.replied` avec `{}` | Non. |
+| `form.replied` d'un formulaire non suivi / autre session | Non. |
 | `Confirm and continue` | Non. |
 | `Discuss` | Non. |
 | `Type something.` ou texte libre | Non. |
@@ -569,14 +575,14 @@ Un checkpoint en attente n'est pas une approbation. Un redémarrage, une compact
 
 ### 3.5 Déduplication
 
-Chaque chemin utilise une clé exacte :
+Chaque signal utilise une clé exacte :
 
-- `form.replied` → `form:<event.data.id>` ;
-- `execute.after` → `question:<event.id>`.
+- `execute.after` → `question:<event.id>` ;
+- `form.replied` → `question:<metadata.tool.id>` quand `form.created` l'a fourni, sinon `form:<data.id>`.
 
-`approveOnce(key, sid)` ajoute la clé une seule fois ; une seconde occurrence de la même clé est refusée. Les deux espaces de noms sont distincts et ne sont pas corrélés par un identifiant inventé : le code ne fabrique pas de correspondance entre l'ID de formulaire et le CallID de l'outil. Une clé refusée ne modifie ni le budget ni l'époque d'approbation.
+Quand les deux canaux partagent `question:<tool.id>`, le second signal constate `stepApproved(sid)` et consomme simplement la clé : il n'appelle pas une seconde fois `approveImplementationCheckpoint`, ne relance pas le builder et ne modifie pas le budget. Sans `tool.id`, les deux espaces de noms restent distincts ; le code ne fabrique pas de correspondance.
 
-Les clés et les listeners sont en mémoire ; `clear()` les vide au cleanup. `approveOnce` ne touche jamais au budget : seul `approveStep` modifie le budget ; le listener builder, lui, lance le builder sans y toucher.
+`approveOnce(key, sid)` ajoute la clé une seule fois ; une seconde occurrence est refusée. Les clés et les listeners sont en mémoire, par session ; `clearSession(sid)` et le cleanup les vident. `approveOnce` ne touche jamais au budget : seul `approveStep` modifie le budget ; le listener builder, lui, lance le builder sans y toucher.
 
 ### 3.6 Effet d'une approbation et budget
 
@@ -584,50 +590,50 @@ Les clés et les listeners sont en mémoire ; `clear()` les vide au cleanup. `ap
 
 - refuse si la session est off (`false`) ;
 - accepte un texte d'étape ou `{ step }` ;
-- marque `stepApprovedThisTurn`, `approvedThisTurn`, `approvedOnce` et incrémente `approvalEpoch` ;
+- marque `stepApproved(sid)`, `approvedThisTurn`, `approvedOnce` et incrémente `approvalEpoch` ;
 - notifie chaque listener une fois.
 
 Deux cas de budget :
 
 | Configuration | Effet |
 |---|---|
-| Au moins un listener d'approbation (builder câblé, cas du plugin) | Le listener reçoit `(sid, step)` et lance le builder. Le budget du parent reste **0** et aucun `approveStep` n'est appelé ; le gate garde son état armé/désarmé. |
-| Aucun listener (contrôleur seul, tests) | Fallback `approveStep(gateState)` : budget = `MUTATION_BUDGET`, soit **10**. |
+| Au moins un listener (builder câblé, cas du plugin) | Le listener reçoit `(sid, step)` et lance le builder. Le budget du parent reste **0** et aucun `approveStep` n'est appelé. |
+| Aucun listener (contrôleur seul, tests) | Fallback `approveStep(gateFor(sid))` : budget = `MUTATION_BUDGET`, soit **10** pour cette session. |
 
-Côté gate, chaque mutation non exemptée consomme un point de budget ; à 0, la mutation est refusée (mécanique détaillée dans [04-gate-builder-security.md](04-gate-builder-security.md)). Une session off fait sortir le hook de permission avant toute décision.
+Côté gate, chaque mutation non exemptée consomme un point de budget ; à 0, la mutation est refusée (détail : [04](04-gate-builder-security.md)). Une session off fait sortir le hook de permission avant toute décision.
 
-Le builder enfant contourne le gate de permissions et les hooks d'apprentissage ; le parent garde son budget à 0. L'appel d'approbation lui-même ne fait jamais : appel de permission, `ship`, `setEnabled`, écriture disque ou `ctx.session.synthetic`. C'est une autorisation en mémoire, liée à la session ; les drapeaux de tour sont remis à zéro par `newTurn`.
+Le builder enfant contourne le gate de permissions et les hooks d'apprentissage ; le parent garde son budget à 0. L'appel d'approbation lui-même ne fait jamais : appel de permission, `ship`, `setEnabled`, écriture disque ou `ctx.session.synthetic`. C'est une autorisation en mémoire, liée à la session ; les drapeaux de tour sont consommés par le flush (`consumeStep`).
 
-Quand un builder est actif, le modèle ne doit pas écrire l'étape lui-même : le budget parent reste volontairement à 0. Si le builder échoue, le modèle doit considérer l'étape comme pendante et re-présenter le checkpoint.
+Quand un builder est actif, le modèle ne doit pas écrire l'étape lui-même. Si le builder échoue, le modèle doit considérer l'étape comme pendante et re-présenter le checkpoint.
 
 ## 4. `takeUnreported` : rapport du dashboard
 
-Les réponses données dans le dashboard sont enregistrées dans le deck avec `source: "dashboard"` et `reported: false`. Le flux de rapport est le suivant :
+Les réponses données dans le dashboard sont enregistrées dans le deck avec `source: "dashboard"` et `reported: false`. Le flux est désormais entièrement dans le hook `context` :
 
-1. au hook `prompt`, si la session n'est ni off ni builder, le plugin appelle une fois `takeUnreported(compagnonDir())` ;
-2. `takeUnreported` marque les tentatives comme `reported: true`, sauvegarde le deck et renvoie les lignes non rapportées ;
-3. si des lignes existent, `formatQuizReport` les met en forme et le texte est stocké dans `pendingQuizReports` pour cette session ;
-4. au hook `context` suivant, le texte est ajouté à `event.system` puis retiré de la map.
+1. si la session n'est ni off ni builder, le plugin appelle `takeUnreported(compagnonDir())` au début du hook ;
+2. `takeUnreported` marque les tentatives comme `reported: true`, sauvegarde le deck **seulement s'il y a des lignes** et renvoie les lignes non rapportées ;
+3. `formatQuizReport` les met en forme et le texte est immédiatement poussé dans `event.system` — même si le profil est inactif ;
+4. le hook poursuit ensuite avec la découverte d'état et la restauration.
 
-Le rapport n'est **pas** un `ctx.session.synthetic` et n'est pas un message de chat : il arrive comme texte système dans le contexte du tour. Format :
+Il n'y a plus de hook `prompt`, plus de `pendingQuizReports`, et plus de rapport à livrer « au tour suivant ». Le rapport n'est **pas** un `ctx.session.synthetic` et n'est pas un message de chat : il arrive comme texte système dans le contexte du même tour. Format :
 
 ```text
 Dashboard quiz report (<n> answer(s): <c> correct). Missed: "<question>" → clarify each in ONE phrase.
 ```
 
-La partie `Missed` n'apparaît que s'il y a des erreurs. Une session off ne lit pas `takeUnreported` ; `/compagnon off` supprime aussi le rapport en attente. Un builder enfant est ignoré.
+La partie `Missed` n'apparaît que s'il y a des erreurs. Une session off ne lit pas `takeUnreported`. Un builder enfant est ignoré. Une tentative lue est marquée avant livraison : si le traitement échoue entre le marquage et le push, elle peut être perdue (pas de rejeu).
 
-Ne pas confondre avec le rappel de cartes dues : celui-ci est un `ctx.session.synthetic` séparé, émis au plus une fois par session sur `session.idle`, avec `resume: false`, et désactivé quand `config.mode === "off"`. Le rapport `takeUnreported` reste, lui, un ajout de contexte.
+Ne pas confondre avec le rappel de cartes dues : celui-ci est un `ctx.session.synthetic` séparé, émis au plus une fois par session sur `session.idle`, avec `resume: false`, et désactivé quand `config.mode === "off"`. Le rapport `takeUnreported` reste un ajout de contexte.
 
 ## 5. Persistance et cycle de vie
 
 | Donnée | Emplacement | Durée |
 |---|---|---|
 | `level`, `mode` | `~/.compagnon/config.json` | Persistante ; sauvegarde atomique, fichier `0600`. |
-| `gate`, `ship` | `gateState` en mémoire | Perdus au redémarrage/`/reload` ; jamais lus depuis `config.gate`. |
+| `gate`, `ship` | `gateStates` en mémoire, par session | Perdus au redémarrage/`/reload` ou au `/compagnon off` de la session ; jamais lus depuis `config.gate`. |
 | Off/on | `offSessions` en mémoire | Perdu au redémarrage/`/reload`. |
-| Buffer de capture, approbations, dernières questions, rapports en attente | Maps/Sets en mémoire | Perdus au cleanup ou au redémarrage. |
-| Ligne `Learning mode:` (`paused` ou `active`) | `.compagnon/profile.md` du projet | Persistant. |
+| Buffer de capture, approbations, formulaires suivis, dernière question | Maps/Sets en mémoire | Perdus au cleanup, au off ou au redémarrage. |
+| Ligne `Learning mode:` (`paused` ou `active`) | `.compagnon/profile.md` | Persistant. |
 | Notes réinitialisées | `.compagnon/{profile,progress,project-map}.md` + `backups/reset-*` | Persistant. |
 | Leçons, cartes, quiz | `~/.compagnon/deck.json` | Persistant ; un deck global pour tous les projets. |
 | Dashboard | Serveur loopback + URL en mémoire | Arrêté au cleanup ; jamais démarré au setup. |
@@ -636,12 +642,11 @@ Le setup lit `config` une fois. Les commandes `level` et `mode` modifient l'obje
 
 ## 6. Écarts et points de vigilance
 
-Constats vérifiés dans le code actuel, à garder en tête lors de la lecture des autres documents :
-
 - **`/compagnon` sans argument est muet.** Ce n'est pas un raccourci vers `status` et il n'affiche aucune aide.
-- **`mode sidecar|inline|light` est surtout un réglage persisté/affiché.** Le seul effet mécanique de `mode off` posé par la commande est de couper le rappel de cartes dues et de synchroniser le niveau à 0. Les hooks, tools et le gate ne sont pas coupés par `mode off` ; pour cela, il faut `/compagnon off`.
-- **Le niveau 0..5 n'est pas une barrière runtime complète.** Le niveau est stocké et affiché, mais aucun hook ne coupe l'apprentissage selon lui. Le gate lit le niveau pour son shape-check (≥ 3), et `/compagnon level 0` force `mode off`. Les autres sémantiques du dial restent descriptives, sans effet runtime.
-- **`ship` peut afficher une durée différente de la durée réelle.** `ship 0 <raison>` affiche `0 minute(s)` alors que `gate.ts` applique 10 minutes ; une durée > 1440 minutes est affichée telle quelle alors qu'elle est plafonnée à 24 h.
-- **`/compagnon review` n'existe pas** comme sous-commande, bien que le commentaire du niveau 5 dans `dial.ts` mentionne `/compagnon review`. La revue se fait via le skill `compagnon-review` ou le dashboard.
-- **La déduplication `form:` / `question:` est exacte, pas croisée.** Les deux chemins ont des clés distinctes et le code ne cherche pas à les corréler ; une même interaction peut donc produire deux clés différentes. Le builder actif absorbe le second lancement, mais il n'y a pas de déduplication inter-événements par identifiant inventé.
-- **Le texte libre est comparé à la valeur exacte.** Le prédicat `form.replied` ne peut pas distinguer un texte personnalisé saisi exactement `Implement this step` d'une option portant ce libellé ; le contrat repose sur la valeur exacte, pas sur la provenance de la sélection.
+- **`/compagnon review` n'existe pas** comme sous-commande, bien que le commentaire du niveau 5 dans `dial.ts` la mentionne. La revue se fait via le skill `compagnon-review` ou le dashboard.
+- **`mode sidecar|inline|light` est surtout un réglage persisté/affiché.** Seul `mode off` coupe le rappel de cartes dues et synchronise le niveau à 0. Les hooks, tools et le gate ne sont pas coupés par `mode off` ; pour cela, il faut `/compagnon off`.
+- **Le niveau 0..5 n'est pas une barrière runtime complète.** Le niveau est stocké et affiché, aucun hook ne coupe l'apprentissage selon lui ; le gate lit le niveau pour son shape-check (≥ 3), et `/compagnon level 0` force `mode off`.
+- **`question` runtime dépend de l'hôte.** Si le résultat réel n'expose pas la valeur exacte, seul `form.replied` peut approuver.
+- **La déduplication n'est unifiée que si `form.created` porte `tool.id`.** Sans ce champ, `form:` et `question:` restent deux clés ; `activeBuilders` empêche deux runs simultanés, pas un second run après la fin du premier.
+- **Le texte libre est comparé à la valeur exacte.** Un texte personnalisé saisi exactement `Implement this step` est indistinguable d'une option portant ce libellé.
+- **Notification dashboard via prompt.** `Dashboard: <url>` et `Dashboard unavailable.` passent par `ctx.session.prompt`, pas par `synthetic`.

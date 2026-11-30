@@ -1,23 +1,24 @@
 ---
 name: compagnon-review
-description: Review due flashcards from the global SM-2 deck in chat, inline mode. Use when the learner asks to review cards without the dashboard.
+description: Review due flashcards from the global SM-2 deck in chat. Use when the learner asks to review cards without the dashboard.
 disable-model-invocation: true
 ---
 
 # Review due flashcards — in chat
 
-A spaced-repetition review run entirely in the conversation: the path for
-`inline` mode and for days without a browser. The dashboard's **Review** tab
-(`http://127.0.0.1:<port>`) stays the main route; this skill is its
-conversation alternative, and it only runs because the learner asked for it
-(`/skill:compagnon-review`, or "review", "quiz me").
+A spaced-repetition review run entirely in the conversation: the conversation
+path for days without a browser. The dashboard's **Review** tab
+(`http://127.0.0.1:<port>`, after `/compagnon dashboard on`) stays the main
+route; this skill is its conversation alternative, and it only runs because the
+learner asked for it (the `compagnon-review` skill, or "review", "quiz me").
 
-An optional tag after the command (`/skill:compagnon-review react-effects`)
+An optional tag after the skill invocation (`compagnon-review react-effects`)
 narrows the review to cards carrying that tag.
 
-In `inline` mode (`/compagnon mode inline`) new quizzes also happen in chat,
-through `question`. This skill is about the **existing** cards: same deck,
-same grades, same SM-2 engine as the dashboard.
+In this port the `mode` setting (`sidecar`, `inline`, `light`) is descriptive and
+does not change the tool behavior; this skill works in any mode when the learner
+invokes it. It is about the **existing** cards: same deck, same grades, same
+SM-2 engine as the dashboard.
 
 ## 1. When not to review
 
@@ -83,7 +84,9 @@ Then the next card, one at a time: never two fronts, never a batch, never a
 - One line, the counts the dashboard would show:
   `Reviewed 6 · 2 again · 4 good · next due: react-effects in 4 days`.
 - The dashboard reminder: Review tab at `http://127.0.0.1:<port>`
-  (`/compagnon status` prints the live URL; the default port is 4747).
+  (`/compagnon status` prints the live URL; the default port is 4747). The
+  dashboard is not running unless the learner started it with
+  `/compagnon dashboard on`.
 - For a missed card, the one idea to remember, in one sentence.
 - Nothing else: no project plan, no new lesson, no cards created during a
   review. New cards come from lessons (`compagnon_items`).

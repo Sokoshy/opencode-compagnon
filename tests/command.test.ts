@@ -225,6 +225,63 @@ test("/compagnon status reports gate/state/pending and session off; off/on are m
   });
 });
 
+test("/compagnon gate and ship are per session; other sessions stay untouched", async () => {
+  await withSandbox(async (project) => {
+    const { ctx, commands, prompts } = makeCtx(project);
+    await plugin.setup(ctx);
+    const command = commandNamed(commands);
+
+    await run(command, "A", "gate on");
+    await run(command, "A", "ship 5 urgent");
+    assert.match(prompts.at(-1)?.text ?? "", /open for 5 minute\(s\)/);
+    await run(command, "A", "status");
+    assert.match(prompts.at(-1)?.text ?? "", /gate on/);
+    assert.match(prompts.at(-1)?.text ?? "", /budget 0\/10/);
+    assert.match(prompts.at(-1)?.text ?? "", /ship 5 min \(urgent\)/);
+
+    await run(command, "B", "status");
+    assert.match(prompts.at(-1)?.text ?? "", /gate off/);
+    assert.match(prompts.at(-1)?.text ?? "", /budget 0\/10/);
+    assert.match(prompts.at(-1)?.text ?? "", /ship none/);
+
+    // Effective duration: 0/absent → 10, above the cap → 1440.
+    await run(command, "B", "ship 0 zero");
+    assert.match(prompts.at(-1)?.text ?? "", /open for 10 minute\(s\)/);
+    await run(command, "B", "ship 9999 huge");
+    assert.match(prompts.at(-1)?.text ?? "", /open for 1440 minute\(s\)/);
+
+    // Off clears this session's gate only.
+    await run(command, "A", "off");
+    await run(command, "A", "status");
+    assert.match(prompts.at(-1)?.text ?? "", /gate off/);
+    await run(command, "B", "status");
+    assert.match(prompts.at(-1)?.text ?? "", /ship 1440 min/);
+  });
+});
+
+test("/compagnon level/mode report a failed save and restore the old config", async () => {
+  await withSandbox(async (project) => {
+    const { ctx, commands, prompts } = makeCtx(project);
+    await plugin.setup(ctx);
+    // Make `~/.compagnon` a file so the atomic save cannot create its directory.
+    fs.writeFileSync(path.join(sandboxHome, ".compagnon"), "not a directory", "utf8");
+
+    const command = commandNamed(commands);
+    await run(command, "s1", "level 4");
+    assert.match(prompts.at(-1)?.text ?? "", /not saved/);
+    assert.doesNotMatch(prompts.at(-1)?.text ?? "", /level 4/);
+
+    await run(command, "s1", "mode light");
+    assert.match(prompts.at(-1)?.text ?? "", /not saved/);
+
+    await run(command, "s1", "status");
+    const status = prompts.at(-1)?.text ?? "";
+    assert.match(status, /mode sidecar/);
+    assert.match(status, /level 1/);
+    assert.match(status, /gate off/); // saving the dial never touches the gate
+  });
+});
+
 test("/compagnon stays registered off; dashboard/status work, learning commands are no-ops off", async () => {
   await withSandbox(async (project) => {
     const { ctx, commands, prompts, uiAccessed } = makeCtx(project);

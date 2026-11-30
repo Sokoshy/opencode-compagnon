@@ -35,6 +35,7 @@ const {
   dueReminder,
   extractPresentedQuizIds,
   flushSession,
+  formatQuizReport,
   resultText,
 } = await import("../src/capture-glue.ts");
 const { BUILD_LOG_MAX, appendBuildLog, isRegularFileSync } = await import("../src/build-log.ts");
@@ -326,7 +327,7 @@ test("extractPresentedQuizIds: dedupe, assistant message filter, unknown shapes,
   ];
   assert.deepEqual(extractPresentedQuizIds(messages), ["quiz_alpha", "quiz_beta"]);
   assert.deepEqual(extractPresentedQuizIds(messages, "m1"), ["quiz_alpha"]);
-  assert.deepEqual(extractPresentedQuizIds(messages, "missing"), ["quiz_alpha", "quiz_beta"]);
+  assert.deepEqual(extractPresentedQuizIds(messages, "missing"), [], "no correlation → no scan");
   assert.deepEqual(extractPresentedQuizIds(null), []);
   assert.deepEqual(extractPresentedQuizIds(42), []);
   assert.deepEqual(extractPresentedQuizIds({}), []);
@@ -338,6 +339,42 @@ test("extractPresentedQuizIds: dedupe, assistant message filter, unknown shapes,
 
   // total string budget: the id after 1 MB is not scanned
   assert.deepEqual(extractPresentedQuizIds(["x".repeat(1_000_000) + "quiz_late"]), []);
+
+  // only text fields: tool parts, results and metadata are never presentations
+  const noisy = [
+    {
+      id: "m3",
+      content: [
+        { type: "text", text: "Here is your quiz: quiz_real" },
+        { type: "tool", text: "I added quiz_toolresult" },
+      ],
+      result: { content: "I added quiz_result" },
+      metadata: { output: "I added quiz_metadata" },
+    },
+  ];
+  assert.deepEqual(extractPresentedQuizIds(noisy), ["quiz_real"]);
+  assert.deepEqual(extractPresentedQuizIds(noisy, "missing"), []);
+
+  // id count is bounded too
+  const many = Array.from({ length: 100 }, (_, i) => `quiz_${String(i).padStart(2, "0")}`).join(" ");
+  const ids = extractPresentedQuizIds([{ id: "m4", content: [{ type: "text", text: many }] }]);
+  assert.equal(ids.length, 50);
+  assert.equal(ids[0], "quiz_00");
+  assert.equal(ids[49], "quiz_49");
+});
+
+test("formatQuizReport: missed rows and question length are bounded", () => {
+  const long = "x".repeat(500);
+  const rows = Array.from({ length: 30 }, (_, i) => ({
+    question: `q${i} ${long}`,
+    correct: false,
+    chose: "",
+    answer: "",
+  }));
+  const report = formatQuizReport(rows);
+  assert.ok(report.length < 20 * 130 + 200, `report bounded, got ${report.length}`);
+  assert.equal(report.includes(long), false, "each question is truncated");
+  assert.ok(report.includes("(+10 more)"), "the overflow is counted, not printed");
 });
 
 test("createTurnBuffer: completed only, per session, off no-op, drain/clear", () => {
@@ -365,6 +402,21 @@ test("createTurnBuffer: completed only, per session, off no-op, drain/clear", ()
   buffer.record("s3", "write", "completed", { content: "Successfully wrote to c.ts" });
   buffer.clear();
   assert.deepEqual(buffer.drain("s3"), []);
+});
+
+test("createTurnBuffer: peek keeps the buffer, restore dedupes after a failed flush", () => {
+  const buffer = createTurnBuffer();
+  buffer.record("s1", "write", "completed", { content: "Successfully wrote to a.ts" });
+  const peeked = buffer.peek("s1");
+  assert.equal(peeked.length, 1);
+  assert.equal(buffer.peek("s1").length, 1, "peek never drains");
+
+  const drained = buffer.drain("s1");
+  assert.deepEqual(buffer.peek("s1"), []);
+  buffer.restore("s1", [...drained, { tool: "write", path: "a.ts", ok: true }]);
+  assert.deepEqual(buffer.drain("s1"), [{ tool: "write", path: "a.ts", ok: true }], "restore dedupes");
+  assert.deepEqual(buffer.peek("missing"), []);
+  assert.doesNotThrow(() => buffer.restore("s2", null as unknown as []));
 });
 
 // ---------------------------------------------------------------------------
@@ -497,6 +549,71 @@ test("flushSession: a broken global deck never throws (learning never blocks)", 
     await assert.doesNotReject(async () => {
       flushSession("s1", { buffer, approval, cwd: project, now: NOW });
     });
+  });
+});
+
+test("flushSession: a failed save keeps the buffer and the turn flags for a retry", async () => {
+  await withSandbox(async (project) => {
+    const progress = makeProgress(project);
+    const before = fs.readFileSync(progress, "utf8");
+    const dir = compagnonDir();
+    fs.writeFileSync(dir, "not a directory", "utf8");
+
+    const buffer = createTurnBuffer();
+    buffer.record("s1", "write", "completed", { content: "Successfully wrote to src/app.ts" });
+    let newTurns = 0;
+    const approval = {
+      stepApprovedThisTurn: true,
+      newTurn(): void {
+        newTurns += 1;
+        this.stepApprovedThisTurn = false;
+      },
+    };
+
+    const failed = flushSession("s1", { buffer, approval, cwd: project, now: NOW });
+    assert.equal(failed?.recorded, 0);
+    assert.equal(failed?.ok, false, "the flush reports the failed save");
+    assert.equal(newTurns, 0, "a failed flush does not consume the turn");
+    assert.equal(approval.stepApprovedThisTurn, true, "the approval stays pending");
+    assert.deepEqual(buffer.peek("s1").map((mutation) => mutation.path), ["src/app.ts"], "mutations kept");
+    assert.equal(fs.readFileSync(progress, "utf8"), before, "no build log before the deck is safe");
+
+    fs.rmSync(dir, { force: true });
+    const retried = flushSession("s1", { buffer, approval, cwd: project, now: NOW });
+    assert.equal(retried?.recorded, 1);
+    assert.equal(newTurns, 1);
+    assert.equal(approval.stepApprovedThisTurn, false);
+    assert.deepEqual(buffer.peek("s1"), [], "the retry drained the buffer");
+    assert.equal(loadDeck(dir).activity.filter((entry) => entry.kind === "mutation").length, 1);
+    assert.match(fs.readFileSync(progress, "utf8"), /build · 1 file\(s\): src\/app\.ts/);
+  });
+});
+
+test("flushSession: approval only stamps the live lesson of cwd's project", async () => {
+  await withSandbox(async (project) => {
+    const dir = compagnonDir();
+    const mine = createLesson(dir, { title: "Mine" }, project);
+    const other = createLesson(dir, { title: "Other" }, "/tmp/compagnon-other-project");
+    let newTurns = 0;
+    const approval = {
+      stepApprovedThisTurn: true,
+      newTurn(): void {
+        newTurns += 1;
+        this.stepApprovedThisTurn = false;
+      },
+    };
+    const result = flushSession("s1", {
+      buffer: createTurnBuffer(),
+      approval,
+      cwd: project,
+      now: NOW,
+    });
+    assert.ok(result);
+    assert.equal(result?.lessonTouched, mine.id);
+    const db = loadDeck(dir);
+    assert.equal(db.lessons.find((lesson) => lesson.id === mine.id)?.stepApprovedAt, NOW);
+    assert.equal(db.lessons.find((lesson) => lesson.id === other.id)?.stepApprovedAt, undefined);
+    assert.equal(newTurns, 1);
   });
 });
 

@@ -1,17 +1,20 @@
 # 05 — Développement, tests et vérification
 
-> Portée : commit `a222fb0` (`feat: port pi-compagnon to OpenCode V2`), branche
-> `main`, package `opencode-compagnon` `0.1.0`. En cas d'écart entre ce document
-> et le code, le code fait foi.
+> Portée : branche `fix/review-findings`, package `opencode-compagnon` `0.1.0`.
+> Le commit source est `a222fb0` (`feat: port pi-compagnon to OpenCode V2`) ;
+> les commits `f242527` (documentation) et `a313613` (tests sandbox) le
+> complètent. Les correctifs de review sont dans l'arbre de travail, non
+> commités. En cas d'écart entre ce document et le code, le code fait foi.
 >
 > Les autres documents couvrent l'architecture ([01](01-architecture.md)), les
 > commandes et outils ([02](02-commands-tools-question.md)), l'état, la capture
 > et le dashboard ([03](03-state-capture-dashboard.md)), le gate, le builder et
-> la sécurité ([04](04-gate-builder-security.md)).
+> la sécurité ([04](04-gate-builder-security.md)), et le journal des fixes
+> ([06](06-review-fixes.md)).
 
 ## 1. Prérequis
 
-| Élément | Version / contrainte | Constat au commit |
+| Élément | Version / contrainte | Constat |
 |---|---|---|
 | OpenCode | V2, testé avec `2.4.3` | `opencode --version` → `v2.4.3` |
 | Bun | runtime et test runner | `bun --version` → `1.4.5` |
@@ -21,7 +24,8 @@
 | Dépendances runtime | le SDK uniquement | `dependencies` ne contient que `@opencode/plugin` |
 
 Le paquet n'a **aucune dépendance runtime hors SDK**. Les seules dépendances de
-développement sont `typescript` et `@types/node`.
+développement sont `typescript` et `@types/node` (borné à `^26.6.11` pour la
+reproductibilité). Aucun lockfile n'est versionné.
 
 Caractéristiques du projet :
 
@@ -32,14 +36,8 @@ Caractéristiques du projet :
   `dist/`**. OpenCode/Bun charge directement la source TypeScript.
 - `tsconfig.json` inclut `src/**/*.ts` et `tests/**/*.ts` : le typecheck couvre
   aussi les tests.
-- Aucun `bun.lock`/`bun.lockb` n'est versionné à ce commit. `bun install`
-  résout `@opencode/plugin` selon `^2.0.7` ; la reproductibilité exacte n'est
-  donc pas garantie par le dépôt (voir §9).
 
 ## 2. Installation locale
-
-Deux méthodes de chargement existent. Les deux supposent que les dépendances du
-paquet sont installées.
 
 ### 2.1 Déclaration dans la configuration OpenCode
 
@@ -54,10 +52,7 @@ Ajouter le dossier du paquet à la liste `plugins` de la configuration
 ```
 
 Le chemin `./compagnon` suppose que la configuration se trouve à la racine
-`Plugins/`, à côté du dossier `compagnon/`. Si la configuration est ailleurs,
-utiliser un chemin absolu ou un chemin relatif correct.
-
-Puis, dans le paquet :
+`Plugins/`, à côté du dossier `compagnon/`. Puis, dans le paquet :
 
 ```sh
 cd /home/sokoslay/Documents/Projects/Opencode/Plugins/compagnon
@@ -81,26 +76,12 @@ Son contenu est une seule ligne :
 export { default } from "../../compagnon/src/index.ts";
 ```
 
-Le chemin part de `Plugins/.opencode/plugins/` et remonte de deux niveaux pour
-atteindre `Plugins/compagnon/src/index.ts`. Le shim réutilise le `node_modules`
-du paquet ; il ne déclare aucune dépendance lui-même.
-
-**Pourquoi ce n'est pas une installation publiable :**
-
-- le chemin relatif `../../compagnon` n'existe que dans cette arborescence de
-  travail ; il ne survit ni à `npm pack`, ni à une installation depuis un
-  registre, ni à un clone qui ne place pas les deux dossiers côte à côte ;
-- le shim est en dehors du dépôt et n'est pas versionné avec le paquet ; il ne
-  fait pas partie de son `package.json` ni de ses fichiers publiés ;
-- il contourne la résolution de paquet et son champ `exports` : aucun nom de
-  paquet, aucune version, aucune garantie de compatibilité ;
-- il ré-exporte de la source TypeScript et dépend du loader TS de
-  OpenCode/Bun ainsi que du `node_modules` local.
-
-C'est donc un **loader de développement** pour itérer sans réinstaller. Pour une
-installation destinée à d'autres utilisateurs, utiliser une déclaration de
-paquet (`plugins: ["opencode-compagnon"]`, un tarball ou un chemin local
-explicite) et décider du format publié (source TS ou build JS, voir §9).
+Le shim réutilise le `node_modules` du paquet ; il ne déclare aucune dépendance.
+Ce n'est **pas** une installation publiable : le chemin relatif ne survit ni à
+`npm pack`, ni à un clone qui ne place pas les deux dossiers côte à côte, et il
+contourne la résolution de paquet. Pour une installation destinée à d'autres
+utilisateurs, utiliser une déclaration de paquet (`plugins:
+["opencode-compagnon"]`, un tarball ou un chemin local explicite).
 
 ### 2.3 Ce que le chargement enregistre
 
@@ -111,7 +92,8 @@ Au `setup`, le plugin :
 - enregistre l'agent `compagnon-builder` ;
 - enregistre les outils `compagnon_lesson`, `compagnon_items`,
   `compagnon_answer` et les hooks d'apprentissage ;
-- **ne démarre pas** le dashboard et initialise le gate **off**, en mémoire.
+- **ne démarre pas** le dashboard et initialise le gate **off**, en mémoire,
+  par session.
 
 `config.dashboard` est lu une seule fois au `setup` : changer le port ou
 `autoOpen` dans `~/.compagnon/config.json` nécessite un reload. `config.gate`
@@ -129,10 +111,10 @@ cd /home/sokoslay/Documents/Projects/Opencode/Plugins/compagnon
 |---|---|---|
 | `bun install` | installe le SDK et les dépendances de développement | `node_modules/` créé ou à jour |
 | `bun run typecheck` | `tsc --noEmit` sur `src/` et `tests/` | code de sortie `0`, aucune erreur |
-| `bun test` | exécute toute la suite | `248 pass`, `0 fail`, `16 files` |
+| `bun test` | exécute toute la suite | `318 pass`, `0 fail`, `16 files` |
 | `bun test tests/gate.test.ts` | exécute un seul fichier | passe selon le fichier ciblé |
 
-Résultat vérifié le 30/11/2026 sur `a222fb0` :
+Résultat vérifié sur `fix/review-findings` :
 
 ```text
 $ bun run typecheck
@@ -142,30 +124,33 @@ $ tsc --noEmit
 $ bun test
 bun test v1.4.5 (a7733435c)
 
- 248 pass
+ 318 pass
  0 fail
-Ran 248 tests across 16 files. [1191.00ms]
+Ran 318 tests across 16 files. [1.59s]
 ```
 
-Le total de 248 correspond aux 248 appels `test(...)` répartis dans les 16
-fichiers. Le temps d'exécution dépend de la machine.
+Le total de 318 correspond aux 318 tests répartis dans les 16 fichiers.
+Le temps d'exécution dépend de la machine.
 
 ### Isolation des tests
 
 Les tests ne doivent jamais écrire dans le vrai `~/.compagnon/` :
 
-- les tests qui chargent le plugin mockent `node:os` **avant** l'import, car Bun
-  met `os.homedir()` en cache ; un simple `HOME` temporaire ne suffit pas dans
-  ce cas ;
-- les tests des modules purs travaillent dans des répertoires
-  `fs.mkdtempSync(...)` ;
-- le dashboard est simulé dans la plupart des tests ; `server.test.ts` ouvre
-  seulement un socket loopback pour deux vecteurs réseau (ports fixes `4917` et
-  `4921`, voir §8).
+- `tests/scaffold.test.ts` et `tests/off.test.ts` importent le plugin après
+  avoir mocké `node:os` (`mock.module("node:os", ...)`) avec un `homedir()`
+  temporaire. Bun met `os.homedir()` en cache ; un simple `HOME` temporaire ne
+  suffit pas.
+- Les tests des modules purs travaillent dans des répertoires
+  `fs.mkdtempSync(...)`.
+- `tests/server.test.ts` ouvre de vrais sockets mais sur des **ports
+  éphémères** obtenus par `listen(0)`, avec une page unique par test ; aucun
+  port fixe ne peut entrer en collision.
+- Les tests de commande et de lifecycle simulent `createDashboard` et
+  `openBrowser`.
 
-Pour un test manuel qui écrit vraiment (leçon, quiz, carte), lancer une instance
-OpenCode avec un `HOME` temporaire ou accepter que les données aillent dans le
-deck global réel.
+Pour un test manuel qui écrit vraiment (leçon, quiz, carte), lancer une
+instance OpenCode avec un `HOME` temporaire ou accepter que les données aillent
+dans le deck global réel.
 
 ## 4. Rechargement et vérification du chargement
 
@@ -184,20 +169,18 @@ opencode api post /api/location/reload \
   --param 'location[directory]=/home/sokoslay/Documents/Projects/Opencode/Plugins'
 ```
 
-`opencode reload` est aussi disponible comme commande CLI directe (vérifiée
-dans `opencode reload --help`).
+`opencode reload` est aussi disponible comme commande CLI directe.
 
-Le endpoint `location.reload` répond `204`, reconstruit **toutes les locations
-chargées**, annule les permissions et formulaires en attente, et laisse les
-sessions continuer avec de nouveaux services à la prochaine frontière d'étape
-(description OpenAPI de la version 2.4.3). Il ne déclare pas de paramètre
-`location` : le `--param` de la commande ci-dessus est sans effet sur ce
-endpoint. Pour la session courante, `/reload` dans le TUI est la voie la plus
-directe.
+Le endpoint `location.reload` répond `204`, reconstruit toutes les locations
+chargées, annule les permissions et formulaires en attente, et laisse les
+sessions continuer avec de nouveaux services à la prochaine frontière d'étape.
+Il ne déclare pas de paramètre `location` : le `--param` ci-dessus est sans
+effet sur ce endpoint ; pour la session courante, `/reload` dans le TUI est la
+voie la plus directe.
 
 Le reload appelle le cleanup du plugin : le dashboard est arrêté et **tout
-l'état mémoire est perdu** (sessions off, gate, budget, ship, approbations
-dédupliquées). Le disque n'est pas modifié par le reload.
+l'état mémoire est perdu** (sessions off, gates par session, budgets, ships,
+approbations dédupliquées). Le disque n'est pas modifié par le reload.
 
 ### 4.2 Vérifier les quatre surfaces
 
@@ -229,8 +212,7 @@ opencode api agent.list \
   | jq '.data[] | select(.id == "compagnon-builder") | {id, name, mode}'
 ```
 
-Forme attendue (vérifiée avec le shim ; les champs complets varient selon le
-chargeur) :
+Forme attendue :
 
 ```json
 {"id":"compagnon","state":{"status":"active"}}
@@ -244,18 +226,12 @@ Avec le shim, `plugin.list` expose en plus une source locale dont le `path`
 pointe vers `.opencode/plugins/compagnon.ts`. C'est le chemin du loader, pas
 celui de `src/index.ts` ; c'est normal.
 
-**Note CLI 2.4.3.** `--param` est appliqué avec les identifiants d'opération
-(`plugin.list`, `command.list`, `skill.list`, `agent.list`). Avec la forme brute
-`get /api/plugin`, la CLI ne transmet pas le paramètre et la requête retombe sur
-la location par défaut du service.
-
 Si une liste est vide ou si `compagnon` n'est pas actif :
 
 1. vérifier que la configuration ou le shim pointe vers le bon dossier ;
 2. vérifier que `bun install` a été exécuté dans `compagnon/` ;
 3. vérifier les warnings `[compagnon] ... failed` dans les logs OpenCode : les
-   enregistrements sont **warn-only**, un échec de skill, commande, outil ou
-   agent n'empêche pas le plugin d'apparaître actif ;
+   enregistrements sont **warn-only** ;
 4. vérifier que le reload et les requêtes visent la même location.
 
 ## 5. Structure des tests
@@ -266,38 +242,37 @@ simulé ou testent les modules purs directement.
 
 | Fichier | Tests | Couverture principale |
 |---|---:|---|
-| `scaffold.test.ts` | 8 | Phase 0 : `/compagnon` toujours enregistrée, skills `compagnon`/`compagnon-review` (chemin absolu, `autoinvoke: false`), restauration sur `context`, relecture fraîche sans cache, profil inactif/absent, instructions de compaction, `takeUnreported` sur `prompt`. |
-| `deck.test.ts` | 22 | Deck global et SM-2 : leçon → quiz → carte manquée, intervalles, cartes dues, progression, réponses masquées, une seule leçon live, deck partagé entre projets, `gradeCard`, `dueCards`, validation, concepts et seuils, sauvegarde atomique, quarantaine d'un deck corrompu, adoption d'un deck learn-with-claude, verrou inter-processus, réponse hors bornes. |
-| `state.test.ts` | 30 | Découverte de `.compagnon`/legacy dans la frontière Git, projet sans Git, répertoires imbriqués et worktrees, priorité du state le plus proche, symlinks refusés, profil actif/paused, onboarding incomplet, compaction, restauration sans écriture, config (défauts, fichier corrompu, sauvegarde atomique). |
-| `gate.test.ts` | 41 | Niveaux 0–5, outils d'écriture, analyse bash, matrice gate/approbation/ship/budget, shape-check des niveaux ≥ 3, canaux de texte ajoutés, câblage shell/copy/move/undo, audits heredoc/redirections/indirection, cohérence `syncLevelMode`. |
-| `reset.test.ts` | 20 | Aperçu et confirmation, empreinte, sauvegarde, remplacement atomique, 15 scénarios (state imbriqué, legacy, sans Git, state partiel, confirmation périmée, autre projet, symlinks, fichiers non réguliers, échecs de sauvegarde/remplacement), absence d'accès au deck global et au home. |
-| `capture.test.ts` | 26 | Capture pure : `collectMutations` (succès uniquement, chemins lus dans le résultat, doublons), `flushCapture` (activité, quiz vus, étape approuvée, deck absent, sauvegarde atomique, deck corrompu, échec doux), `captureNote`, concepts shaky et fusion du build log. |
-| `server.test.ts` | 2 | Deux cas limites du serveur HTTP : corps JSON coupé au milieu d'un caractère UTF-8, POST avorté (Content-Length, demi-corps, close). |
-| `question.test.ts` | 12 | Contrat exact de `question` : libellés, `FALLBACK_TEXT`, `isQuestionApproval`, `form.replied`/`form.cancelled`/`form.created`, `execute.after`, recherche limitée aux champs de résultat, `approveOnce`, listener et fallback budget, no-op off, absence d'outil `compagnon_question`, guidelines, `fffind` intact. |
-| `tools.test.ts` | 5 | Outils Phase 3 : schémas JSON stricts, pipeline réel du deck, erreurs douces sans `isError`, no-op off non persisté, guideline système poussée seulement pour une session active et non off. |
-| `command.test.ts` | 3 | `/compagnon` : `learn` avec texte, skill et pièces jointes, `status`, `off`/`on` mémoire seulement, commande encore enregistrée off mais sous-commandes d'apprentissage no-op. |
-| `permission-gate.test.ts` | 21 | Glue Phase 4 : mapping des actions, extraction d'input, gate off/on, exemptions et carve-outs, budget, `approveStep`, ship/expiration, off, shape-check avant consommation du budget, deny-only, persistance de `level`/`mode`, `config.gate` jamais chargé, `status`. |
-| `builder.test.ts` | 21 | Builder Phase 6 : upsert de l'agent, texte d'étape, diff borné, extraction du texte, ordre create/switch/prompt/wait/context/diff/remove/report, échecs → rapport, annulation par parent, cleanup idempotent, approbation → builder, bypass du gate pour l'enfant mais pas le parent, suppression de session, absence de processus externe. |
-| `capture-glue.test.ts` | 17 | Glue Phase 5 : canonicalisation des outils, buffer par session, build log, `flushSession`, rappel des cartes dues, vrais hooks `execute.after`, `session.step.ended`, `session.execution.succeeded`, `session.idle`, cleanup des souscriptions. |
-| `dashboard-lifecycle.test.ts` | 7 | Cycle Phase 7 : cache et fallback de la page, aucun démarrage à la construction, `start` notifie et ouvre selon `autoOpen`, `on` répété idempotent, `stop` idempotent et redémarrage, erreurs de notification/ouverture avalées, cleanup. |
-| `off.test.ts` | 5 | Phase 8 : off silence prompt/contexte/compaction/outils/gate/builder/capture/rappel, disque et reload intacts, annulation du builder sans rapport, off avant approbation, suppression de session, reload qui repart sans session off. |
-| `coherence.test.ts` | 8 | Cohérence finale : format du rapport de quiz, `takeUnreported` une seule fois, livraison même profil inactif, off ne consomme rien, `setLearningModeLine`, pause/resume et synthèse de reprise, reset par commande, cas sans notes/token invalide/off. |
+| `scaffold.test.ts` | 8 | Phase 0 : `/compagnon` toujours enregistrée, skills, restauration sur `context`, relecture fraîche, profil inactif/absent, compaction, absence de hook `prompt`, sandbox `node:os`. |
+| `deck.test.ts` | 26 | Deck global et SM-2 : leçon → quiz → carte manquée, intervalles, cartes dues, progression, réponses masquées, une seule leçon live, `gradeCard`, `dueCards`, validation, concepts, sauvegarde atomique, quarantaine, verrou inter-processus, réponse hors bornes. |
+| `state.test.ts` | 38 | Découverte de `.compagnon`/legacy dans la frontière Git, worktrees, priorité du state le plus proche, symlinks refusés, profil actif/paused, onboarding, compaction, restauration sans écriture, config. |
+| `gate.test.ts` | 55 | Niveaux 0–5, outils d'écriture, analyse bash, matrice gate/approbation/ship/budget, shape-check, canaux de texte, review 1–14 (substitution, options attachées, redirections, `git -c`, `xargs`, `-t`, `sed`, `pkgDir`, DoS `f()`), cohérence `syncLevelMode`. |
+| `reset.test.ts` | 24 | Aperçu et confirmation, empreinte, sauvegarde, remplacement atomique, state imbriqué/legacy/sans Git/partiel, confirmation périmée, autre projet, symlinks, fichiers non réguliers, échecs, aucun accès au deck global. |
+| `capture.test.ts` | 28 | Capture pure : `collectMutations`, `flushCapture`, `captureNote`, concepts shaky, fusion du build log (sections préservées, titres voisins, queue réattachée). |
+| `server.test.ts` | 11 | Serveur HTTP : UTF-8 coupé, POST avorté, anti-fuite, CSP/clickjacking, Host/Origin, traversée, corps > 1 Mo, `start()` concurrent, réutilisation same-BUILD, `stop()` pendant `start()`, BUILD page+deck/config. Ports éphémères. |
+| `question.test.ts` | 16 | Contrat exact : libellés, `FALLBACK_TEXT`, `form.created`/`form.replied`/`form.cancelled`, `execute.after`, `answers` natives, `approveOnce`, listener/fallback, flags par session, absence de `compagnon_question`. |
+| `tools.test.ts` | 7 | Outils Phase 3 : schémas JSON stricts, pipeline réel, erreurs douces, no-op off, guideline système. |
+| `command.test.ts` | 5 | `/compagnon` : `learn`, `status`, gate/ship par session, échec de sauvegarde level/mode, commande encore enregistrée off. |
+| `permission-gate.test.ts` | 27 | Glue Phase 4 : mapping, extraction, multi-ressources, gate off/on par session, exemptions, budget, ship/expiration, off, shape-check avant budget (dont absence de texte), deny-only, `config.gate` jamais chargé, `status`. |
+| `builder.test.ts` | 25 | Builder Phase 6 : upsert, texte d'étape, diff borné et baseline, ordre create/switch/prompt/wait/context/diff/remove/report, échecs, annulation, cleanup, approbation → builder, bypass enfant, suppression de session. |
+| `capture-glue.test.ts` | 21 | Glue Phase 5 : canonicalisation, buffer par session, build log, `flushSession` + retry, rappel des cartes dues, vrais hooks `execute.after`, `step.ended`, `execution.succeeded`, `idle`, cleanup. |
+| `dashboard-lifecycle.test.ts` | 8 | Cycle Phase 7 : cache/fallback, aucun démarrage à la construction, `start` notifie et ouvre selon `autoOpen`, `on` répété, `detached`, `stop` idempotent, erreurs avalées, cleanup. |
+| `off.test.ts` | 11 | Phase 8 : off silence tout, disque/reload intacts, annulation builder sans rapport, off avant approbation, suppression de session, `form.created`/clé unifiée, approbations non créditées entre sessions, location filter, gate par session. |
+| `coherence.test.ts` | 8 | Cohérence finale : format du rapport quiz, `takeUnreported` une seule fois dans `context`, livraison même profil inactif, off ne consomme rien, `setLearningModeLine`, pause/resume, reset par commande. |
 
-Total : **248 tests dans 16 fichiers**.
+Total : **318 tests dans 16 fichiers**.
 
 Conventions à respecter en ajoutant un test :
 
 - importer `node:test` et `node:assert/strict` ; Bun exécute les fichiers
   `tests/*.test.ts` ;
-- pour charger le plugin, mocker `node:os` avant l'import (Bun cache
+- pour charger le plugin, mocker `node:os` **avant** l'import (Bun cache
   `os.homedir()`), ou passer un répertoire temporaire aux modules purs ;
-- ne pas ouvrir de port réel sauf pour `server.test.ts` ; simuler
-  `createDashboard`/`openBrowser` dans les tests de commande et de cycle de vie ;
+- ne pas ouvrir de port fixe : utiliser `listen(0)` puis libérer, ou simuler
+  `createDashboard`/`openBrowser` ;
 - garder les tests déterministes : répertoires `mkdtemp`, horloges injectées
   quand le module le permet, pas de dépendance à l'ordre entre fichiers ;
 - le commentaire `// @ts-expect-error` sur l'import dynamique de `bun:test` est
-  nécessaire parce que `tsconfig.json` ne charge que les types Node ; le
-  supprimer si les types Bun sont ajoutés au projet.
+  nécessaire parce que `tsconfig.json` ne charge que les types Node.
 
 ## 6. Workflow de contribution
 
@@ -307,7 +282,7 @@ Conventions à respecter en ajoutant un test :
    `dashboard-lifecycle`) se testent avec un `Plugin.Context` simulé.
 2. **Modifier `src/` et les tests ensemble.** Toute logique non triviale
    (branche, boucle, parsing, sécurité, écriture disque) doit laisser un test ou
-   un auto-contrôle. Les tests existants servent de modèle.
+   un auto-contrôle.
 3. **Typecheck :**
 
    ```sh
@@ -321,7 +296,7 @@ Conventions à respecter en ajoutant un test :
    bun test
    ```
 
-   Attendu : `248 pass`, `0 fail`, `16 files` tant que la suite n'a pas changé.
+   Attendu : `318 pass`, `0 fail`, `16 files` tant que la suite n'a pas changé.
 
 5. **Recharger** avec `/reload` ou l'appel API du §4. Un reload est nécessaire
    après toute modification de `src/index.ts` ou des modules importés au
@@ -369,74 +344,61 @@ ad hoc important le plugin sans mock de `node:os` : `learning.ts` calcule
 | Élément | Valeur |
 |---|---|
 | Dépôt | `/home/sokoslay/Documents/Projects/Opencode/Plugins/compagnon` |
-| Branche | `main` |
-| Commit | `a222fb0` — `feat: port pi-compagnon to OpenCode V2` (2026-11-30 18:49:27 +0100) |
-| Racine | `a222fb0` est le commit racine (`git rev-list --max-parents=0 HEAD`) |
+| Branche | `fix/review-findings` |
+| Commit source | `a222fb0` — `feat: port pi-compagnon to OpenCode V2` (2026-11-30 18:49:27 +0100) |
+| Documentation | `f242527` — `docs: add project documentation` (2026-11-30 20:04:31 +0100) |
+| Tests sandbox | `a313613` — `test: sandbox scaffold home` (2026-11-30 20:35:17 +0100) |
+| Correctifs de review | commit de fix sur la branche `fix/review-findings` (`src/`, `tests/`, documentation, skills, `package.json`) |
+| Racine | `a222fb0` est le commit racine |
 | Remote | aucun (`git remote -v` vide) |
-| Fichiers suivis | 46 au commit source ; 53 après le commit de documentation (7 fichiers `doc/`) |
 | Ignorés | `node_modules/`, `*.log`, `.DS_Store` (`.gitignore`) |
 | Shim | `Plugins/.opencode/plugins/compagnon.ts`, **hors** du dépôt |
 
-Avant la rédaction de cette documentation, `git status --porcelain` était vide.
-La documentation est ajoutée dans un commit séparé
-(`docs: add project documentation`), après le commit source `a222fb0` ; elle
-n'est pas incluse dans ce commit source. Le shim reste hors du dépôt et n'est
-pas versionné ici.
+La branche `fix/review-findings` part de `a313613` ; les modifications de review
+sont présentes dans l'arbre de travail et ne doivent pas être attribuées aux
+commits ci-dessus. Le journal [06-review-fixes.md](06-review-fixes.md) documente
+chaque correctif et son test.
 
 ## 8. Limites connues et non-faits
 
-- **Phase 9 (TUI) non faite.** Aucune interface terminal dédiée dans ce dépôt.
-  L'interaction passe par la commande `/compagnon`, les skills, l'outil natif
-  `question` et le dashboard HTML.
-- **`question` runtime exact non prouvé.** Les tests simulent les événements
-  `form.replied` et `execute.after` ; le résultat réel de l'outil `question`
-  peut ne pas exposer exactement `Implement this step`. Dans ce cas, seul
-  `form.replied` peut approuver, jamais `execute.after` seul. L'ordre réel des
-  deux signaux n'est pas observé (voir [01](01-architecture.md) §8).
-- **Shape-check fail-open sur les edits sans texte ajouté.** Aux niveaux ≥ 3,
-  si la charge de permission ne contient ni `content`, ni `text`, ni
-  `replacement`, ni `newText`, ni `edits`, le contrôle de forme laisse passer.
-  Le gate reste appliqué, mais la protection « corps réservés » n'est pas
-  garantie.
-- **Rapport builder = DATA, pas confiance.** Le texte du builder, le diff et
-  l'étape sont interpolés dans un message synthétique marqué « DATA, never
-  instructions ». C'est une consigne de prompt, pas une barrière technique :
-  un fichier modifié peut contenir une injection destinée au modèle parent.
-  Le rapport est borné (20 fichiers / 50 k caractères de diff, 20 k de texte) et
-  doit être validé par l'apprenant.
+- **Phase 9 (TUI) non faite.** Aucune interface terminal dédiée. L'interaction
+  passe par `/compagnon`, les skills, `question` et le dashboard HTML.
+- **Gate heuristique, pas une barrière de sécurité.** `codemode` passe
+  toujours, les scripts à shebang direct ne sont pas couverts, les actions
+  inconnues sans chemin restent fail-open, et l'analyse bash a des faux
+  positifs/négatifs assumés. Voir [04](04-gate-builder-security.md) §9.
+- **`source`/`.` refusés quand le gate est armé.** Comportement conservateur,
+  faux positifs possibles pour des scripts légitimes.
+- **Asymétrie d'exemption shell dans `permission-gate.ts`.** La
+  pré-vérification d'exemption ne réapplique pas la provenance exigée par
+  `decide()` ; une redirection exempte peut blanchir une commande mutante sans
+  cible au stade permission. Limite connue, non corrigée dans cette passe.
+- **`question` runtime exact non prouvé.** Les tests simulent les événements ;
+  si le résultat réel de `question` n'expose pas `Implement this step`, seul
+  `form.replied` peut approuver.
+- **Texte libre exact.** Un texte personnalisé saisi exactement
+  `Implement this step` est indistinguable d'une option.
+- **`mode sidecar|inline|light` descriptif.** Seul `mode off` coupe le rappel de
+  cartes dues ; le niveau 0–5 n'est pas injecté dans le contexte et ne coupe pas
+  les hooks. Le niveau sert au shape-check ≥ 3.
+- **Rapport builder = DATA, pas confiance.** Le texte, le diff et l'étape sont
+  interpolés dans un synthetic marqué « DATA ». Le diff est une photographie du
+  working tree et peut inclure des changements antérieurs au run. Le rapport est
+  borné (20 fichiers / 50 k caractères de diff, 20 k de texte) et doit être
+  validé par l'apprenant.
 - **Cleanup best-effort.** Les souscriptions sont interrompues et les buffers
-  vidés, mais `session.remove`/`interrupt` ne sont pas attendus et l'arrêt du
-  dashboard est best-effort ; un échec peut laisser une session enfant
-  orpheline. Les sets sont quand même vidés, donc plus de bypass ni de rapport.
-- **`config.builder` ignoré.** La valeur `auto|hc|subagent` est lue et validée,
-  mais le câblage utilise toujours le builder subagent natif. La valeur `hc` ne
-  change rien, et `mode: inline` ne fait pas basculer l'implémentation dans le
-  chat.
-- **Skills/reference non réécrits.** `skills/compagnon/SKILL.md` garde le
-  vocabulaire pi (`pi`, `fffind`, `/skill:compagnon`) et annonce une
-  sous-commande `builder` absente du code ; `compagnon-review` mentionne
-  `/skill:compagnon-review`. `reference/domain-lexicon.md` reste le texte du
-  paquet. Dans OpenCode, utiliser le skill `compagnon` et la commande
-  `/compagnon`, pas ces formes pi.
+  vidés, mais `session.remove`/`interrupt` ne sont pas attendus ; un échec peut
+  laisser une session enfant orpheline.
+- **`config.builder` ignoré.** `auto|hc|subagent` est lu/validé mais le câblage
+  utilise toujours le builder subagent natif.
 - **Off mémoire seulement.** `/compagnon off` n'est pas persisté ; un restart ou
-  un `/reload` remet la session en mode normal. Le disque n'est jamais modifié
-  par off/on.
-- **Gate et approbations restent en mémoire après `on`.** `off` ne réinitialise
-  ni `enabled`, ni `budget`, ni `ship`, ni les clés d'approbation ; `on` retire
-  seulement la session de l'ensemble off. Une fenêtre `ship` ou un budget
-  accordé avant le off redevient donc actif après le on. Un reload remet le gate
-  off, le budget à 0 et oublie les approbations.
-- **Notification dashboard via prompt.** Les messages `Dashboard: <url>` et
-  `Dashboard unavailable.` passent par `ctx.session.prompt`, pas par
-  `ctx.session.synthetic`. Ils peuvent apparaître comme un prompt dans la
-  session.
-- **Tests du dashboard incomplets.** `server.test.ts` ne couvre que deux
-  vecteurs socket et utilise les ports fixes `4917`/`4921` ; un port occupé fait
-  échouer ces tests. Le reste du dashboard est simulé, et aucune suite E2E du
-  dashboard n'est versionnée dans ce dépôt.
+  un `/reload` remet la session en mode normal. Le off supprime l'état de gate
+  de la session, donc un `on` ne réactive pas un gate précédemment armé.
+- **Notification dashboard via prompt.** `Dashboard: <url>` et `Dashboard
+  unavailable.` passent par `ctx.session.prompt`, pas par `synthetic`.
 - **Pas de lockfile.** `@opencode/plugin` est déclaré en `^2.0.7` et résolu en
-  `2.4.3` ici, mais aucune version n'est verrouillée par le dépôt. Une
-  installation ultérieure peut résoudre une autre 2.x.
+  `2.4.3` ici, mais aucune version n'est verrouillée par le dépôt ; `@types/node`
+  est borné en `^26.6.11`.
 
 ## 9. Checklist de release
 
@@ -445,7 +407,7 @@ pas versionné ici.
 - [ ] `bun install` ; vérifier la version résolue de `@opencode/plugin` et
       décider si un lockfile doit être versionné pour la reproductibilité.
 - [ ] `bun run typecheck` → code de sortie 0.
-- [ ] `bun test` → `248 pass`, `0 fail`, `16 files` (ou mettre à jour ce document
+- [ ] `bun test` → `318 pass`, `0 fail`, `16 files` (ou mettre à jour ce document
       et le total si la suite a changé).
 - [ ] Vérifier qu'aucun test n'a écrit dans le vrai `~/.compagnon/` (liste ou
       horodatage avant/après, ou exécution avec un `HOME` temporaire).
@@ -459,12 +421,13 @@ pas versionné ici.
       restent mémoire (`gate`, `ship`), puis un reload pour confirmer la remise
       à zéro.
 - [ ] Vérifier le dashboard : `on`, URL loopback, `off`, puis reload (le
-      dashboard doit être arrêté).
+      dashboard doit être arrêté). Vérifier aussi un second `on` : même URL,
+      navigateur non rouvert.
 - [ ] Vérifier `package.json` : nom, version, `exports`, `dependencies`,
-      scripts. Si publication : décider source TS ou build `dist/` et tester le
-      paquet installé depuis le registre/tarball, pas le shim.
+      scripts, `@types/node` borné. Si publication : décider source TS ou build
+      `dist/` et tester le paquet installé depuis le registre/tarball.
 - [ ] `git status` et `git diff` : aucun secret, aucun `node_modules/`, aucun
       log, aucun shim ; seuls les fichiers voulus sont ajoutés.
-- [ ] Mettre à jour les limites connues (§8) et les documents 00–05 si le
-      comportement change.
+- [ ] Mettre à jour les limites connues (§8), les documents 00–06 et le journal
+      [06-review-fixes.md](06-review-fixes.md) si le comportement change.
 - [ ] Committer et taguer la release ; ne pas publier le shim de développement.

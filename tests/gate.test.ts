@@ -668,7 +668,7 @@ test("wiring: level ≥ 3 denies shell commands that write a code file", () => {
 
 test("wiring: level ≥ 3 lets read-only shell and non-code targets alone", () => {
   const allowed = [
-    "node script.ts", // names a code file but mutates nothing
+    "node --version", // interpreter without a script file
     "node --test tests/",
     "npm test",
     "git status",
@@ -946,4 +946,223 @@ test("audit n°3 F3: syncLevelMode — le réglage posé gagne, l'autre suit", (
 		syncLevelMode(p, "mode");
 		assert.ok(levelZeroIsModeOff(p.level, p.mode), `paire cohérente ${l}/${m}`);
 	}
+});
+
+// ---------------------------------------------------------------------------
+// Revue fix/review-findings — bypass fermés dans gate.ts
+// ---------------------------------------------------------------------------
+
+function decideBash(command: string) {
+  const state = armedGate();
+  const result = decide(state, "bash", { command }, { cwd: CWD, pkgDir: PKG_DIR, now: NOW });
+  return { state, result };
+}
+
+/** Refus explicite, sans consommer de budget. */
+function assertBlocked(command: string): void {
+  const { state, result } = decideBash(command);
+  assert.equal(result.block, true, `doit être bloqué : ${command}`);
+  assert.equal(state.budget, 0, `aucun budget dépensé : ${command}`);
+  if (result.block) assertGateReason(result.reason, command);
+}
+
+/** Exemption de cible (`ALLOW` sans budget), pas une exemption de mot mutant. */
+function assertAllowedExempt(command: string): void {
+  const { state, result } = decideBash(command);
+  assert.equal(result.block, false, `doit passer sans budget : ${command}`);
+  assert.equal(state.budget, 0, `ne doit pas consommer de budget : ${command}`);
+}
+
+test("review 1: fonction/tableau/commentaire terminent (plus de boucle infinie)", () => {
+  // Avant : `(` après un mot ne consommait rien → boucle infinie du scanner.
+  for (const c of ["f() { echo x; }", "f() { rm -rf /tmp/x; }", "arr=(a b)", "a=(1 2); echo x"]) {
+    assert.equal(analyzeBashCommand(c).mutating, true, `marqué conservateur : ${c}`);
+  }
+  for (const c of ["echo hi # ( > /tmp/x", "echo hi # rm -rf /tmp/x", "echo a#b"]) {
+    assert.equal(analyzeBashCommand(c).mutating, false, `commentaire ignoré : ${c}`);
+  }
+});
+
+test("review 2: substitution de commande comme mot de commande → mutant", () => {
+  for (const c of [
+    "$(printf rm) -rf /tmp/x",
+    "`printf rm` -rf /tmp/x",
+    '"$(printf rm)" -rf /tmp/x',
+    '"`printf rm`" -rf /tmp/x',
+    'cat <<< "$(rm -rf /tmp/x)"',
+  ]) {
+    assertBlocked(c);
+  }
+});
+
+test("review 3: options attachées/groupées des interpréteurs → mutant", () => {
+  for (const c of [
+    "bash -ec 'rm -rf /tmp/x'",
+    "sh -lc 'rm -rf /tmp/x'",
+    "bash -xc 'rm -rf /tmp/x'",
+    "python3 -c'import os'",
+    "python3 -uc'import os'",
+    "node --eval=require('fs')",
+    "node -e'x'",
+    "bun --eval=1",
+    "perl -e'1'",
+    "ruby -e'1'",
+    "php -r'1'",
+    "lua -e'1'",
+  ]) {
+    assertBlocked(c);
+  }
+});
+
+test("review 4: write exempt puis exécution d'un script → refus", () => {
+  const script = path.join(CWD, ".compagnon", "x.sh");
+  const write = decide(armedGate(), "write", { path: script }, { cwd: CWD, pkgDir: PKG_DIR, now: NOW });
+  assert.equal(write.block, false, "l'écriture dans .compagnon reste exempte");
+  for (const c of [
+    "bash .compagnon/x.sh",
+    "sh .compagnon/x.sh",
+    "source .compagnon/x.sh",
+    ". .compagnon/x.sh",
+    "python3 .compagnon/x.py",
+    "node .compagnon/x.js",
+    "bash /tmp/outside.sh",
+  ]) {
+    assertBlocked(c);
+  }
+});
+
+test("review 5: une redirection exempte ne blanchit pas un mutant sans cible", () => {
+  for (const c of [
+    "python3 -c 'import os' > .compagnon/log",
+    "npm install > .compagnon/log",
+    "make > .compagnon/log",
+    "node -e 'x' > .compagnon/log",
+    "dd if=x of=y > .compagnon/log",
+    "patch < diff > .compagnon/log",
+  ]) {
+    assertBlocked(c);
+  }
+  // Redirection seule vers la zone : seuls les lecteurs sûrs la blanchissent.
+  for (const c of [
+    "echo hi > .compagnon/log",
+    "printf x > .compagnon/log",
+    "cat f > .compagnon/log",
+    "ls > .compagnon/log",
+    "> .compagnon/log",
+  ]) {
+    assertAllowedExempt(c);
+  }
+});
+
+test("review 6: git -c / --config-env → mutant", () => {
+  for (const c of [
+    "git -c core.fsmonitor='sh -c \"rm -rf /tmp/x\"' status",
+    "git -ccore.fsmonitor=evil status",
+    "git --config-env=core.fsmonitor=evil status",
+    "git --config-env core.fsmonitor evil status",
+  ]) {
+    assertBlocked(c);
+  }
+  assertAllowedExempt("git status");
+});
+
+test("review 7: xargs compare le basename des mots", () => {
+  for (const c of [
+    "xargs /bin/rm",
+    "xargs -0 /bin/rm",
+    "xargs /bin/sh -c 'rm x'",
+    "xargs /usr/bin/mv x .compagnon/y",
+  ]) {
+    assertBlocked(c);
+  }
+  assertAllowedExempt("echo x | xargs grep y");
+});
+
+test("review 8: -t/--target-directory compte comme cible", () => {
+  for (const c of [
+    "cp --target-directory=/etc .compagnon/x",
+    "cp -t /etc .compagnon/x",
+    "mv -t /etc .compagnon/x",
+    "ln -s -t /etc .compagnon/x",
+  ]) {
+    assertBlocked(c);
+  }
+  assertAllowedExempt("cp -t .compagnon .compagnon/x");
+  assertAllowedExempt("mv --target-directory=.compagnon .compagnon/x");
+});
+
+test("review 9: sed w/W/e et -f → mutant", () => {
+  for (const c of [
+    "sed -n 's/a/b/w /etc/out' f",
+    "sed 's/a/b/W /etc/out' f",
+    "sed 's/a/b/e' f",
+    "sed -f /tmp/script f",
+    "sed -f -",
+    "sed --file=/tmp/s f",
+    "sed -e 'w /etc/x' f",
+  ]) {
+    assertBlocked(c);
+  }
+  assertAllowedExempt("sed -n 's/a/b/p' f");
+  // `w`/`e` inside the regex are not sed commands.
+  assertAllowedExempt("sed -n 's/hello/world/' f");
+  assertAllowedExempt("sed 's/error/warning/g' f");
+});
+
+test("review 10: '-' et '&mot' ne sont pas des discards de redirection", () => {
+  for (const c of ["echo hi > -", "echo hi >> -", "echo hi >& '&x'", "echo hi >& '&x' 2>&1"]) {
+    assertBlocked(c);
+  }
+  for (const c of ["echo hi 2>&1", "echo hi 2>&-", "echo hi > /dev/null", "curl http://example.com -o -"]) {
+    assertAllowedExempt(c);
+  }
+});
+
+test("review 11: $((…)) arithmétique n'est pas une redirection", () => {
+  for (const c of ["echo $((1 > 0))", 'echo "$((1 > 0))"', "(( x > 5 ))"]) {
+    assert.equal(analyzeBashCommand(c).mutating, false, `pas mutant : ${c}`);
+  }
+  // Les substitutions de commande DANS l'arithmétique restent analysées.
+  assert.equal(analyzeBashCommand("echo $(( $(rm -rf /tmp/x) + 1 ))").mutating, true);
+});
+
+test("review 12: les valeurs d'options ne sont pas des chemins", () => {
+  for (const c of [
+    "truncate -s 0 .compagnon/x",
+    "touch -d tomorrow .compagnon/x",
+    "mkdir -m 700 .compagnon/x",
+    "chmod -R 755 .compagnon/f",
+  ]) {
+    assertAllowedExempt(c);
+  }
+  for (const c of ["touch -d tomorrow", "mkdir -m 700"]) {
+    assert.equal(analyzeBashCommand(c).mutating, false, `commande sans opérande : ${c}`);
+  }
+  assertBlocked("truncate -s 0 /tmp/x");
+  assertBlocked("mkdir -m 700 /tmp/x");
+});
+
+test("review 13: pkgDir n'est plus une zone exempte", () => {
+  const inPkg = path.join(PKG_DIR, "gate-self-write.txt");
+  const state = armedGate();
+  const result = decide(state, "write", { path: inPkg }, { cwd: CWD, pkgDir: PKG_DIR, now: NOW });
+  assert.equal(result.block, true, "le plugin ne peut pas modifier son propre paquet");
+  assert.equal(state.budget, 0);
+  const ok = decide(
+    armedGate(),
+    "write",
+    { path: path.join(CWD, ".compagnon", "notes.md") },
+    { cwd: CWD, pkgDir: PKG_DIR, now: NOW },
+  );
+  assert.equal(ok.block, false, ".compagnon reste exempté");
+});
+
+test("review 14: sort -o extrait sa cible (zone exempte, hors zone refusé)", () => {
+  assertAllowedExempt("sort -o .compagnon/x file");
+  assertAllowedExempt("sort -o /dev/null file");
+  assertBlocked("sort -o /tmp/x file");
+  assertBlocked("sort --output=/tmp/x file");
+  assertBlocked("sort -o/tmp/x file");
+  assertBlocked("sort -o - file"); // crée un fichier `./-`
+  assert.equal(analyzeBashCommand("sort file").mutating, false);
 });

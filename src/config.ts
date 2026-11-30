@@ -115,11 +115,20 @@ export function normalizeConfig(raw: unknown): CompagnonConfig {
 /** Settings from disk; absent, unreadable, corrupt or partial → defaults. */
 export function loadConfig(): CompagnonConfig {
   try {
-    const text = fs.readFileSync(configFilePath(), "utf8");
+    // Editors on Windows (and some tools) prepend a UTF-8 BOM; JSON.parse rejects it.
+    const text = fs.readFileSync(configFilePath(), "utf8").replace(/^\uFEFF/, "");
     return normalizeConfig(JSON.parse(text));
   } catch {
     return defaultConfig();
   }
+}
+
+/**
+ * Load, apply a shallow patch and save in one step. Returns `false` when the
+ * write fails, so callers can report it instead of trusting a silent save.
+ */
+export function updateConfig(patch: Partial<CompagnonConfig>): boolean {
+  return saveConfig({ ...loadConfig(), ...patch });
 }
 
 /**

@@ -156,9 +156,10 @@ Normal covers meaningful decisions; Light covers major ones; Frequent adds small
 steps. Never trigger by time or tool counts. Respect explicit requests for help,
 skips, pauses, or direct implementation; ordinary build requests retain learning
 mode. Project and tool permissions still apply. Learning never blocks the build:
-no quiz interruption, no waiting on review material, and in this phase no gate —
-if the learner asks to go fast or code directly, do it for the current task and
-keep the notes updated.
+no quiz interruption, no waiting on review material. The gate is off by default;
+when it is off, code directly if the learner asks to go fast for the current task
+and keep the notes updated. When the learner has armed it (`/compagnon gate on`),
+an approved Implementation checkpoint authorizes the step through the builder.
 
 ## Run the deck alongside the loop (extension sidecar)
 
@@ -170,10 +171,11 @@ notes for concepts you explained, and atomic flashcards for durable recall. At t
 step's implementation report, `compagnon_lesson complete` with the concept names you
 taught; every named concept should end up with at least one tagged flashcard.
 Grade with `compagnon_answer`, never by judging yourself. Dashboard quiz answers come
-back to you as a one-line report on the next run; clarify each missed question in
-one phrase. Deck work never interrupts the build, and a review is never launched
-mid-task: if the learner asks to review, point them at the dashboard or the
-`compagnon-review` skill at a natural pause.
+back to you as a one-line report in the next context (no synthetic message);
+clarify each missed question in one phrase. Deck work never interrupts the build,
+and a review is never launched mid-task: if the learner asks to review, point them
+at the dashboard (started with `/compagnon dashboard on`) or the `compagnon-review`
+skill at a natural pause.
 
 ## Preserve evidence
 
@@ -199,11 +201,10 @@ evidence in its topic.
 
 ## When the builder implements (extension sidecar)
 
-When an `question` result says the approved step is delegated to the
-builder, do not write the step yourself — your gate stays armed on purpose
-. While it runs, keep teaching in parallel: lesson items, notes,
-predict-first questions, flashcards. When the builder report arrives, run
-`git diff`, present the ✦ Implementation report (what/where/how/why + real
-test results) and ask the learner to validate — never the raw diff alone. If
-the builder failed, the step is back to pending: re-present the Implementation
-checkpoint.
+When the `question` result confirms that the approved step is delegated to the
+builder, do not write the step yourself. While it runs, keep teaching in
+parallel: lesson items, notes, predict-first questions, flashcards. When the
+builder report arrives, inspect the diff and present the ✦ Implementation report
+(what/where/how/why + real test results) and ask the learner to validate — never
+the raw diff alone. If the builder failed, the step is back to pending:
+re-present the Implementation checkpoint.

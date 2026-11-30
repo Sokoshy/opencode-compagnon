@@ -48,6 +48,7 @@ mock.module(path.resolve(import.meta.dirname, "../src/dashboard-server.ts"), () 
 
 const { default: plugin } = await import("../src/index.ts");
 const { LESSON_TOOL_NAME } = await import("../src/learning.ts");
+const { IMPLEMENT_THIS_STEP } = await import("../src/question.ts");
 const { compagnonDir } = await import("../src/config.ts");
 const { createLesson, addItems, loadDeck, saveDeck } = await import("../src/deck.ts");
 
@@ -290,7 +291,11 @@ function makeCtx(directory: string, options: { holdChildPrompt?: boolean } = {})
   const executeAfter = async (event: any): Promise<void> => {
     for (const callback of toolHooks.get("execute.after") ?? []) await callback(event);
   };
-  const emit = async (event: { type: string; data?: Record<string, unknown> }): Promise<void> => {
+  const emit = async (event: {
+    type: string;
+    data?: Record<string, unknown>;
+    location?: { directory: string };
+  }): Promise<void> => {
     for (const channel of channels) if (channel.types.includes(event.type)) channel.push(event);
     await tick();
   };
@@ -319,9 +324,33 @@ function questionApproval(sessionID: string, id = "call-1") {
     sessionID,
     id,
     status: "completed",
-    input: { question: "Implement the step" },
+    input: { questions: [{ question: "Implement the step" }] },
     result: { output: "Implement this step" },
   };
+}
+
+function questionFormCreated(
+  sessionID: string,
+  formId: string,
+  toolId?: string,
+  kind = "question",
+) {
+  return {
+    type: "form.created",
+    data: {
+      form: {
+        id: formId,
+        sessionID,
+        title: "Implementation checkpoint",
+        metadata: { kind, ...(toolId !== undefined ? { tool: { id: toolId } } : {}) },
+        fields: [{ key: "answer", type: "string", description: "Choose an option" }],
+      },
+    },
+  };
+}
+
+function formReplied(sessionID: string, formId: string, answer: unknown = { answer: IMPLEMENT_THIS_STEP }) {
+  return { type: "form.replied", data: { id: formId, sessionID, answer } };
 }
 
 function toolText(result: { content?: unknown }): string {
@@ -354,19 +383,11 @@ test("off silences prompt/context/compaction/tools/gate/builder/capture/due; dis
     assert.equal(mockCtx.prompts.length, beforeOff); // off is silent
     assert.equal(mockCtx.commands.filter((command) => command.name === "compagnon").length, 1);
 
-    // prompt: takeUnreported must not run
-    await mockCtx.sessionHooks.get("prompt")?.({
-      sessionID: "s1",
-      messageID: "m",
-      prompt: { text: "hi" },
-      delivery: "queue",
-    });
-    assert.equal(loadDeck(deck.dir).quizzes[0]?.attempts[0]?.reported, false);
-
-    // context / compaction: no restoration, no instructions
+    // context: no report, no restoration, no takeUnreported
     let system: Array<{ type: string; text: string }> = [];
     await mockCtx.sessionHooks.get("context")?.({ sessionID: "s1", system });
     assert.equal(system.length, 0);
+    assert.equal(loadDeck(deck.dir).quizzes[0]?.attempts[0]?.reported, false);
     system = [];
     await mockCtx.sessionHooks.get("compaction")?.({ sessionID: "s1", system });
     assert.equal(system.length, 0);
@@ -453,23 +474,25 @@ test("off silences prompt/context/compaction/tools/gate/builder/capture/due; dis
 
     system = [];
     await mockCtx.sessionHooks.get("context")?.({ sessionID: "s1", system });
-    assert.equal(system.length, 3);
+    assert.equal(system.length, 4); // report + Phase 1/2/3
+    assert.match(system[0]!.text, /Dashboard quiz report/);
+    assert.equal(loadDeck(deck.dir).quizzes[0]?.attempts[0]?.reported, true);
+    system = [];
+    await mockCtx.sessionHooks.get("context")?.({ sessionID: "s1", system });
+    assert.equal(system.length, 3); // report delivered once
     system = [];
     await mockCtx.sessionHooks.get("compaction")?.({ sessionID: "s1", system });
     assert.equal(system.length, 1);
 
     const normalPermission: any = { ...permissionEvent, effect: "ask", message: undefined };
     await permission!(normalPermission);
-    assert.equal(normalPermission.effect, "deny");
+    assert.equal(normalPermission.effect, "ask", "off cleared the session's gate");
+    await mockCtx.run("s1", "gate on");
+    const armedPermission: any = { ...permissionEvent, effect: "ask", message: undefined };
+    await permission!(armedPermission);
+    assert.equal(armedPermission.effect, "deny");
 
-    // takeUnreported and tools resume on
-    await mockCtx.sessionHooks.get("prompt")?.({
-      sessionID: "s1",
-      messageID: "m2",
-      prompt: { text: "hi" },
-      delivery: "queue",
-    });
-    assert.equal(loadDeck(deck.dir).quizzes[0]?.attempts[0]?.reported, true);
+    // tools resume on
     const created = await lesson.execute({ action: "create", title: "Back on" }, { sessionID: "s1" });
     assert.match(toolText(created), /Lesson ready/);
 
@@ -561,5 +584,210 @@ test("reload/reset: a new setup starts with no off session", async () => {
     await plugin.setup(second.ctx);
     await second.run("s1", "status");
     assert.doesNotMatch(second.prompts.at(-1)?.text ?? "", /session off/i);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Per-session gate/approval, form.created tracking, location filtering
+// ---------------------------------------------------------------------------
+
+test("form.created: non-question replies never approve; exact question replies and cancellation behave", async () => {
+  await withSandbox(async (project) => {
+    const mockCtx = makeCtx(project);
+    await plugin.setup(mockCtx.ctx);
+
+    // A permission form is not a question form: its reply proves nothing.
+    await mockCtx.emit(questionFormCreated("s1", "f-permission", "call-permission", "permission"));
+    await mockCtx.emit(formReplied("s1", "f-permission", { foo: IMPLEMENT_THIS_STEP }));
+    await tick();
+    assert.equal(mockCtx.creates.length, 0);
+    assert.equal(mockCtx.synthetics.length, 0);
+
+    // A tracked question form + exact reply approves once.
+    await mockCtx.emit(questionFormCreated("s1", "f-question", "call-question"));
+    await mockCtx.emit(formReplied("s1", "f-question"));
+    await waitFor(
+      () => mockCtx.synthetics.some((report) => report.description === "compagnon-builder-report"),
+      "question form builder report",
+    );
+    assert.equal(mockCtx.creates.length, 1);
+    assert.match(
+      mockCtx.prompts.find((prompt) => prompt.sessionID === "builder-child")?.text ?? "",
+      /Implementation checkpoint/,
+    );
+
+    // Cancelled forms are simply forgotten: a later reply cannot approve.
+    await mockCtx.emit(questionFormCreated("s1", "f-cancelled", "call-cancelled"));
+    await mockCtx.emit({ type: "form.cancelled", data: { id: "f-cancelled", sessionID: "s1" } });
+    await mockCtx.emit(formReplied("s1", "f-cancelled"));
+    await tick();
+    assert.equal(mockCtx.creates.length, 1);
+  });
+});
+
+test("form.replied + execute.after with the same tool id approve once (both orders)", async () => {
+  await withSandbox(async (project) => {
+    const mockCtx = makeCtx(project);
+    await plugin.setup(mockCtx.ctx);
+
+    await mockCtx.emit(questionFormCreated("s1", "f-both", "call-both"));
+    await mockCtx.emit(formReplied("s1", "f-both"));
+    await mockCtx.executeAfter(questionApproval("s1", "call-both"));
+    await waitFor(
+      () => mockCtx.synthetics.some((report) => report.description === "compagnon-builder-report"),
+      "first builder report",
+    );
+    assert.equal(mockCtx.creates.length, 1);
+
+    await mockCtx.emit(questionFormCreated("s2", "f-both-2", "call-both-2"));
+    await mockCtx.executeAfter(questionApproval("s2", "call-both-2"));
+    await mockCtx.emit(formReplied("s2", "f-both-2"));
+    await waitFor(
+      () =>
+        mockCtx.synthetics.filter((report) => report.description === "compagnon-builder-report").length >= 2,
+      "second builder report",
+    );
+    assert.equal(mockCtx.creates.length, 2, "exactly one builder per approved response");
+    assert.equal(
+      mockCtx.prompts.some(
+        (prompt) => prompt.sessionID === "builder-child" && /Implement the step/.test(prompt.text ?? ""),
+      ),
+      true,
+      "native questions[0].question feeds lastQuestions",
+    );
+  });
+});
+
+test("approval in A is not credited or consumed by B's flush", async () => {
+  await withSandbox(async (project) => {
+    makeProgress(project);
+    const deck = makeDeck(project);
+    const mockCtx = makeCtx(project);
+    await plugin.setup(mockCtx.ctx);
+
+    await mockCtx.executeAfter(questionApproval("A", "call-a"));
+    await waitFor(
+      () => mockCtx.synthetics.some((report) => report.description === "compagnon-builder-report"),
+      "A builder report",
+    );
+
+    // B has its own mutation to flush; A's pending approval must stay untouched.
+    await mockCtx.executeAfter({
+      tool: "write",
+      sessionID: "B",
+      id: "write-b",
+      status: "completed",
+      input: {},
+      result: { content: "Successfully wrote to src/b.ts" },
+    });
+    await mockCtx.emit({ type: "session.execution.succeeded", data: { sessionID: "B" } });
+    const lessonAfterB = loadDeck(deck.dir).lessons.find((lesson) => lesson.id === deck.lessonId);
+    assert.equal(lessonAfterB?.stepApprovedAt, undefined, "B's flush consumes only B's flags");
+
+    await mockCtx.emit({ type: "session.execution.succeeded", data: { sessionID: "A" } });
+    const lessonAfterA = loadDeck(deck.dir).lessons.find((lesson) => lesson.id === deck.lessonId);
+    assert.equal(typeof lessonAfterA?.stepApprovedAt, "number", "A's own flush credits A");
+  });
+});
+
+test("events from another project never flush, remind, approve or clean up", async () => {
+  await withSandbox(async (project) => {
+    const deck = makeDeck(project);
+    const other = tmp("compagnon-other-project-");
+    const mockCtx = makeCtx(project);
+    await plugin.setup(mockCtx.ctx);
+
+    // Another project's question form and reply never approve or launch a builder.
+    await mockCtx.emit({ ...questionFormCreated("s1", "f-other", "call-other"), location: { directory: other } });
+    await mockCtx.emit({ ...formReplied("s1", "f-other"), location: { directory: other } });
+    await tick();
+    assert.equal(mockCtx.creates.length, 0);
+    assert.equal(mockCtx.synthetics.length, 0);
+
+    // Another project's turn/idle events neither drain the buffer nor remind.
+    await mockCtx.executeAfter({
+      tool: "write",
+      sessionID: "s1",
+      id: "write-other",
+      status: "completed",
+      input: {},
+      result: { content: "Successfully wrote to src/a.ts" },
+    });
+    await mockCtx.emit({
+      type: "session.execution.succeeded",
+      data: { sessionID: "s1" },
+      location: { directory: other },
+    });
+    await mockCtx.emit({ type: "session.idle", data: { sessionID: "s1" }, location: { directory: other } });
+    assert.equal(
+      loadDeck(deck.dir).activity.filter((entry) => entry.kind === "mutation").length,
+      0,
+    );
+    assert.equal(mockCtx.synthetics.length, 0);
+
+    // The same mutation flushes (and the same due card reminds) in this project.
+    await mockCtx.emit({ type: "session.execution.succeeded", data: { sessionID: "s1" } });
+    assert.equal(
+      loadDeck(deck.dir).activity.filter((entry) => entry.kind === "mutation").length,
+      1,
+    );
+    await mockCtx.emit({ type: "session.idle", data: { sessionID: "s1" } });
+    assert.equal(mockCtx.synthetics.length, 1);
+    assert.match(mockCtx.synthetics[0]?.text ?? "", /card.*due/);
+
+    // Another project's deletion never clears this session's off state.
+    await mockCtx.run("s1", "off");
+    await mockCtx.emit({
+      type: "session.deleted",
+      data: { sessionID: "s1" },
+      location: { directory: other },
+    });
+    await mockCtx.run("s1", "status");
+    assert.match(mockCtx.prompts.at(-1)?.text ?? "", /session off/i);
+    await mockCtx.emit({ type: "session.deleted", data: { sessionID: "s1" } });
+    await mockCtx.run("s1", "status");
+    assert.doesNotMatch(mockCtx.prompts.at(-1)?.text ?? "", /session off/i);
+  });
+});
+
+test("gate is per session: Arming A never denies B", async () => {
+  await withSandbox(async (project) => {
+    const mockCtx = makeCtx(project);
+    await plugin.setup(mockCtx.ctx);
+    await mockCtx.run("A", "gate on");
+
+    const permission = mockCtx.getPermissionHook();
+    assert.ok(permission);
+    const eventFor = (sessionID: string) => ({
+      sessionID,
+      action: "edit",
+      resources: [],
+      metadata: { path: path.join(project, "src", "a.ts") },
+      effect: "ask",
+      message: "keep",
+    });
+    const b = eventFor("B");
+    await permission!(b);
+    assert.equal(b.effect, "ask");
+    assert.equal(b.message, "keep");
+
+    const a = eventFor("A");
+    await permission!(a);
+    assert.equal(a.effect, "deny");
+  });
+});
+
+test("off forgets tracked question forms; a later reply cannot approve after on", async () => {
+  await withSandbox(async (project) => {
+    const mockCtx = makeCtx(project);
+    await plugin.setup(mockCtx.ctx);
+
+    await mockCtx.emit(questionFormCreated("s1", "f-off", "call-off-form"));
+    await mockCtx.run("s1", "off");
+    await mockCtx.run("s1", "on");
+    await mockCtx.emit(formReplied("s1", "f-off"));
+    await tick();
+    assert.equal(mockCtx.creates.length, 0);
+    assert.equal(mockCtx.synthetics.length, 0);
   });
 });

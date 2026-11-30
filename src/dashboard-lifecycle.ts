@@ -84,6 +84,8 @@ export interface DashboardLifecycle {
   /** Explicit `dashboard off`; idempotent, never throws. */
   stop(): void;
   url(): string | null;
+  /** False when the served URL belongs to another session (same BUILD reuse). */
+  owned(): boolean;
   /** Plugin cleanup: stop + page cache clear. */
   cleanup(): void;
 }
@@ -131,6 +133,14 @@ export function createDashboardLifecycle(deps: DashboardLifecycleDeps): Dashboar
     }
   };
 
+  const isOwned = (): boolean => {
+    try {
+      return dashboard?.owned?.() ?? true;
+    } catch {
+      return true;
+    }
+  };
+
   return {
     async start(context?: DashboardStartContext): Promise<string | null> {
       try {
@@ -144,7 +154,11 @@ export function createDashboardLifecycle(deps: DashboardLifecycleDeps): Dashboar
           await safeNotify(deps, "Dashboard unavailable.", context);
           return null;
         }
-        await safeNotify(deps, `Dashboard: ${url}`, context);
+        await safeNotify(
+          deps,
+          isOwned() ? `Dashboard: ${url}` : `Dashboard: ${url} (detached — owned by another session).`,
+          context,
+        );
         if (deps.autoOpen && (before === null || before !== url)) {
           try {
             deps.openBrowser(url);
@@ -167,6 +181,9 @@ export function createDashboardLifecycle(deps: DashboardLifecycleDeps): Dashboar
     },
     url(): string | null {
       return currentUrl();
+    },
+    owned(): boolean {
+      return isOwned();
     },
     cleanup(): void {
       try {

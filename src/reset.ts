@@ -46,6 +46,15 @@ const NOTE_NAMES: readonly string[] = ["profile.md", "progress.md", "project-map
 /** Sub-directory holding the reset backups (doc/03 §Reset, step 3). */
 const BACKUPS_DIR_NAME = "backups";
 
+/** Largest note read or backed up (reset is an explicit, bounded operation). */
+export const MAX_NOTE_BYTES = 16 * 1024 * 1024;
+
+/** Exclusive directory lock taken around backup + recheck + replacement. */
+const RESET_LOCK_NAME = ".reset.lock";
+
+/** A lock older than this is abandoned (a killed process cannot hold it). */
+const RESET_LOCK_STALE_MS = 10 * 60 * 1000;
+
 export interface ResetPreview {
   status: "preview" | "no_notes";
   project?: string;
@@ -137,6 +146,12 @@ export function snapshot(cwd: string): {
       throw new Error(`Refusing to reset unreadable note: ${file} (${errorMessage(error)})`);
     }
     if (!entry.isFile()) throw new Error("Refusing to reset non-regular note: " + file);
+    // Bounded read: a sparse or giant note must not be slurped into memory.
+    if (entry.size > MAX_NOTE_BYTES) {
+      throw new Error(
+        `Refusing to reset oversized note: ${file} (${entry.size} bytes > ${MAX_NOTE_BYTES})`,
+      );
+    }
     notes[name] = fs.readFileSync(file);
   }
   // Identity, presence and content: a confirmation cannot drift to another
@@ -221,6 +236,49 @@ function fsyncDir(dir: string): void {
   }
 }
 
+/**
+ * Exclusive lock under the state directory. `mkdir` is atomic on every
+ * POSIX filesystem, so two resets cannot both reach the replacement step.
+ * A stale lock (killed process) is discarded after RESET_LOCK_STALE_MS.
+ */
+function takeResetLock(state: string): string | null {
+  const lock = path.join(state, RESET_LOCK_NAME);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.mkdirSync(lock, { mode: 0o700 });
+      return lock;
+    } catch (error) {
+      if ((error as { code?: string }).code !== "EEXIST") return null;
+      try {
+        if (Date.now() - fs.statSync(lock).mtimeMs <= RESET_LOCK_STALE_MS) return null;
+        fs.rmdirSync(lock);
+      } catch {
+        return null; // lock vanished or cannot be inspected: do not guess
+      }
+    }
+  }
+  return null;
+}
+
+function releaseResetLock(lock: string | null): void {
+  if (lock === null) return;
+  try {
+    fs.rmdirSync(lock);
+  } catch {
+    // Best effort: a stale lock is discarded by the next reset.
+  }
+}
+
+/** Current bytes of a still-regular note; `null` when it vanished or changed kind. */
+function readNoteOrNull(file: string): Buffer | null {
+  try {
+    if (!fs.lstatSync(file).isFile()) return null;
+    return fs.readFileSync(file);
+  } catch {
+    return null;
+  }
+}
+
 function failed(error: string, backupDir?: string): ResetResult {
   return backupDir === undefined ? { status: "failed", error } : { status: "failed", backupDir, error };
 }
@@ -269,52 +327,72 @@ export function reset(cwd: string, confirmation?: string): ResetPreview | ResetR
   // happens without an explicit token, whatever the caller passes.
   if (confirmation === undefined || confirmation === null) return preview;
 
-  // --- Refuse an unusable backup location BEFORE touching the notes ---------
-  try {
-    const entry = lstatOrNull(backupParent);
-    if (entry !== null && (entry.isSymbolicLink() || !entry.isDirectory())) {
-      return failed("Backup path must be a real directory; nothing reset.");
-    }
-    fs.mkdirSync(backupParent, { recursive: true, mode: 0o700 });
-  } catch (error) {
-    return failed("Backup path is not usable; nothing reset. " + errorMessage(error));
+  // --- One reset at a time; the lock spans backup + recheck + replacement ---
+  const lock = takeResetLock(state);
+  if (lock === null) {
+    return failed("Another reset is in progress; nothing reset.");
   }
-
-  let backup: string;
   try {
-    backup = makeBackupDir(backupParent);
-  } catch (error) {
-    return failed(`Backup could not be created in ${backupParent}; nothing reset. ${errorMessage(error)}`);
+    // --- Refuse an unusable backup location BEFORE touching the notes -------
+    try {
+      const entry = lstatOrNull(backupParent);
+      if (entry !== null && (entry.isSymbolicLink() || !entry.isDirectory())) {
+        return failed("Backup path must be a real directory; nothing reset.");
+      }
+      fs.mkdirSync(backupParent, { recursive: true, mode: 0o700 });
+    } catch (error) {
+      return failed("Backup path is not usable; nothing reset. " + errorMessage(error));
+    }
+
+    let backup: string;
+    try {
+      backup = makeBackupDir(backupParent);
+    } catch (error) {
+      return failed(`Backup could not be created in ${backupParent}; nothing reset. ${errorMessage(error)}`);
+    }
+    // Flush the new `reset-*` entry so a crash cannot lose the backup's name.
+    fsyncDir(backupParent);
+
+    try {
+      // 1. Every original, byte for byte.
+      for (const [name, data] of Object.entries(snap.notes)) {
+        writeFileSynced(path.join(backup, name), data);
+      }
+      // 2. Every replacement, fully written and flushed OUTSIDE the active state.
+      const templates = freshTemplates();
+      for (const [name, text] of Object.entries(templates)) {
+        writeFileSynced(path.join(backup, `.new-${name}`), text);
+      }
+      fsyncDir(backup);
+
+      // 3. Re-read every note right before replacing: another session may have
+      //    touched one while the backup was being written.
+      for (const name of NOTE_NAMES) {
+        const original = snap.notes[name];
+        const current = readNoteOrNull(path.join(state, name));
+        const unchanged =
+          original === undefined
+            ? current === null
+            : current !== null && current.equals(original);
+        if (!unchanged) {
+          throw new Error("Notes changed during backup; active notes were not reset.");
+        }
+      }
+
+      // 4. Atomic replacement, one note at a time.
+      for (const name of NOTE_NAMES) {
+        fs.renameSync(path.join(backup, `.new-${name}`), path.join(state, name));
+      }
+      fsyncDir(state);
+    } catch (error) {
+      return failed(
+        `Reset did not complete. Backup location: ${backup}. ` +
+          `Check active notes before continuing. ${errorMessage(error)}`,
+        backup,
+      );
+    }
+    return { status: "done", backupDir: backup };
+  } finally {
+    releaseResetLock(lock);
   }
-
-  try {
-    // 1. Every original, byte for byte.
-    for (const [name, data] of Object.entries(snap.notes)) {
-      writeFileSynced(path.join(backup, name), data);
-    }
-    // 2. Every replacement, fully written and flushed OUTSIDE the active state.
-    const templates = freshTemplates();
-    for (const [name, text] of Object.entries(templates)) {
-      writeFileSynced(path.join(backup, `.new-${name}`), text);
-    }
-    fsyncDir(backup);
-
-    // 3. Re-snapshot: if another session touched the notes meanwhile, stop.
-    if (snapshot(project).fingerprint !== fingerprint) {
-      throw new Error("Notes changed during backup; active notes were not reset.");
-    }
-
-    // 4. Atomic replacement, one note at a time.
-    for (const name of NOTE_NAMES) {
-      fs.renameSync(path.join(backup, `.new-${name}`), path.join(state, name));
-    }
-    fsyncDir(state);
-  } catch (error) {
-    return failed(
-      `Reset did not complete. Backup location: ${backup}. ` +
-        `Check active notes before continuing. ${errorMessage(error)}`,
-      backup,
-    );
-  }
-  return { status: "done", backupDir: backup };
 }

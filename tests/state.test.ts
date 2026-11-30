@@ -35,7 +35,11 @@ import {
   loadConfig,
   normalizeConfig,
   saveConfig,
+  updateConfig,
 } from "../src/config.ts";
+import { shapeCheckAddedText } from "../src/dial.ts";
+import { appendBuildLog } from "../src/build-log.ts";
+import { setLearningModeLine } from "../src/profile.ts";
 
 const PKG_DIR = path.resolve(import.meta.dirname, "..");
 const SKILL_DIR = path.join(PKG_DIR, "skills", "compagnon");
@@ -582,4 +586,152 @@ test("config: save returns false instead of throwing", (t) => {
   fs.writeFileSync(path.join(home, ".compagnon"), "not a directory\n");
   assert.equal(saveConfig(defaultConfig()), false);
   assert.deepEqual(loadConfig(), defaultConfig());
+});
+
+test("config: a UTF-8 BOM is ignored on load", (t) => {
+  const home = tempHome(t);
+  const dir = path.join(home, ".compagnon");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "config.json"),
+    `\uFEFF${JSON.stringify({ level: 4, gate: "on" })}`,
+    "utf8",
+  );
+  const loaded = loadConfig();
+  assert.equal(loaded.level, 4);
+  assert.equal(loaded.gate, "on");
+});
+
+test("config: updateConfig patches and reports a failed save", (t) => {
+  const home = tempHome(t);
+  assert.equal(updateConfig({ level: 5, mode: "inline" }), true);
+  const saved = loadConfig();
+  assert.equal(saved.level, 5);
+  assert.equal(saved.mode, "inline");
+  assert.equal(saved.gate, defaultConfig().gate, "untouched fields survive");
+  assert.equal(saved.dashboard.port, DEFAULT_PORT);
+
+  // A file where the directory should be: the helper reports the failure.
+  const dir = path.join(home, ".compagnon");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.writeFileSync(dir, "not a directory\n");
+  assert.equal(updateConfig({ level: 2 }), false);
+});
+
+// ---------------------------------------------------------------------------
+// Dial: marker word boundaries and quoted dict keys
+// ---------------------------------------------------------------------------
+
+test("dial: `todos` is not a TODO/FIXME marker", () => {
+  const text = "function render(todos) {\n  a();\n  b();\n  c();\n  render(todos);\n}";
+  const result = shapeCheckAddedText(text, ".ts");
+  assert.equal(result.ok, false, "render(todos) must count as a statement");
+  assert.match(result.reason ?? "", /statements inside a single body/);
+  // The real marker still holds a body open.
+  assert.equal(shapeCheckAddedText("function f() {\n  TODO\n}", ".ts").ok, true);
+});
+
+test("dial: quoted dictionary keys are signatures, not statements", () => {
+  const text = [
+    "def make_config():",
+    "    config = {",
+    '        "host": "localhost",',
+    '        "port": 8080,',
+    '        "debug": True,',
+    '        "user": "admin",',
+    "    }",
+    "    return config",
+  ].join("\n");
+  const result = shapeCheckAddedText(text, ".py");
+  assert.equal(result.ok, true, result.reason);
+});
+
+// ---------------------------------------------------------------------------
+// Profile: resume coherence, strict UTF-8, atomic rewrite
+// ---------------------------------------------------------------------------
+
+test("profile: resume rewrites every Learning mode line", (t) => {
+  const { project } = projectFixture(t);
+  const state = writeState(project, "paused");
+  const profile = path.join(state, "profile.md");
+  fs.appendFileSync(profile, "Learning mode: paused\n");
+  assert.equal(profileIsActive(profile), false);
+
+  assert.equal(setLearningModeLine(profile, "active"), true);
+  const text = fs.readFileSync(profile, "utf8");
+  assert.doesNotMatch(text, /^Learning mode: paused$/im, "no paused line may survive");
+  assert.equal((text.match(/^Learning mode: active$/gim) ?? []).length, 2);
+  assert.equal(profileIsActive(profile), true);
+});
+
+test("profile: invalid UTF-8 and failed renames leave the bytes untouched", (t) => {
+  const { project } = projectFixture(t);
+  const state = writeState(project);
+  const profile = path.join(state, "profile.md");
+
+  const invalid = Buffer.from([0x23, 0x20, 0xe9, 0x0a]); // "# \xE9\n"
+  fs.writeFileSync(profile, invalid);
+  assert.equal(setLearningModeLine(profile, "paused"), false);
+  assert.deepEqual(fs.readFileSync(profile), invalid, "invalid UTF-8 is never rewritten");
+  assert.deepEqual(fs.readdirSync(state).filter((name) => name.endsWith(".tmp")), []);
+
+  fs.writeFileSync(profile, "# Learner\nBody stays\n", "utf8");
+  const originalRename = fs.renameSync;
+  try {
+    (fs as unknown as { renameSync: unknown }).renameSync = () => {
+      throw new Error("simulated rename failure");
+    };
+    assert.equal(setLearningModeLine(profile, "active"), false);
+  } finally {
+    (fs as unknown as { renameSync: unknown }).renameSync = originalRename;
+  }
+  assert.equal(fs.readFileSync(profile, "utf8"), "# Learner\nBody stays\n");
+  assert.deepEqual(fs.readdirSync(state).filter((name) => name.endsWith(".tmp")), []);
+
+  assert.equal(setLearningModeLine(profile, "active"), true);
+  const text = fs.readFileSync(profile, "utf8");
+  assert.match(text, /^Learning mode: active$/m);
+  assert.match(text, /Body stays/, "existing content is preserved");
+});
+
+// ---------------------------------------------------------------------------
+// Build log: strict UTF-8, atomic rewrite, symlinks refused
+// ---------------------------------------------------------------------------
+
+test("build log: invalid UTF-8 is refused; content survives an atomic append", (t) => {
+  const dir = tempRoot(t);
+  const file = path.join(dir, "progress.md");
+  const invalid = Buffer.from([0x23, 0x20, 0xe9, 0x0a]); // "# \xE9\n"
+  fs.writeFileSync(file, invalid);
+  appendBuildLog(file, "must not write");
+  assert.deepEqual(fs.readFileSync(file), invalid, "invalid UTF-8 is never rewritten");
+
+  fs.writeFileSync(file, "# Progress\n\nLearner note stays\n", "utf8");
+  appendBuildLog(file, "wrote src/app.ts");
+  const text = fs.readFileSync(file, "utf8");
+  assert.match(text, /Learner note stays/);
+  assert.match(text, /wrote src\/app\.ts/);
+  assert.match(text, /## Build log/);
+  assert.deepEqual(fs.readdirSync(dir).filter((name) => name.endsWith(".tmp")), []);
+
+  const outside = path.join(dir, "outside.md");
+  fs.writeFileSync(outside, "# Outside\n", "utf8");
+  const linked = path.join(dir, "linked.md");
+  fs.symlinkSync(outside, linked);
+  appendBuildLog(linked, "must not write");
+  assert.equal(fs.readFileSync(outside, "utf8"), "# Outside\n");
+});
+
+// ---------------------------------------------------------------------------
+// gitRoot: stable across symlinked working directories
+// ---------------------------------------------------------------------------
+
+test("gitRoot resolves a symlinked cwd to the real repository root", (t) => {
+  const { root, project } = projectFixture(t);
+  const alias = path.join(root, "project-alias");
+  fs.symlinkSync(project, alias, "dir");
+  fs.mkdirSync(path.join(project, "src"));
+  assert.equal(gitRoot(alias), project);
+  assert.equal(gitRoot(path.join(alias, "src")), project);
+  assert.equal(discoverStateDir(path.join(alias, "src")), null);
 });

@@ -26,6 +26,7 @@ const {
   ITEMS_TOOL_NAME,
   LEARNING_TOOLS_SYSTEM,
   LESSON_TOOL_NAME,
+  registerLearningTools,
 } = await import("../src/learning.ts");
 
 type JsonSchema = {
@@ -153,6 +154,8 @@ test("Phase 3 registers the three learning tools with strict object schemas", as
       assert.equal(tool.input.type, "object");
       assert.equal(tool.input.additionalProperties, false);
       assert.ok(tool.description.length > 0);
+      // Guidance lives once in the context hook, not in every tool description.
+      assert.equal(tool.description.includes(LEARNING_TOOLS_SYSTEM), false, `${tool.name} guidance not duplicated`);
       for (const forbidden of ["promptGuidelines", "exposure", "executionMode", "label", "details"]) {
         assert.equal(forbidden in tool, false, `${tool.name} has no ${forbidden}`);
         assert.equal(forbidden in tool.input, false, `${tool.name}.input has no ${forbidden}`);
@@ -335,6 +338,62 @@ test("Phase 3 tools stay soft on unknown input and deck errors (no throw, no isE
 
     const nullLesson = await lesson.execute(null, context);
     assert.match(outputText(nullLesson), /Unknown action/);
+  });
+});
+
+test("Phase 3 tools accept an isDenied predicate: a builder child is a no-op", async () => {
+  await withSandbox(async (project) => {
+    const { ctx, tools } = makeCtx(project);
+    await registerLearningTools(ctx.tool, () => false, project, (sid) => sid === "builder-child");
+    const lesson = toolNamed(tools, LESSON_TOOL_NAME);
+
+    const denied = await lesson.execute({ action: "create", title: "Nope" }, { sessionID: "builder-child" });
+    assert.match(outputText(denied), /off/i);
+    assert.equal(denied.metadata, undefined);
+    assert.equal(loadDeck(compagnonDir()).lessons.length, 0);
+
+    const allowed = await lesson.execute({ action: "create", title: "Yes" }, { sessionID: "parent" });
+    assert.equal(allowed.metadata?.title, "Yes");
+    assert.equal(loadDeck(compagnonDir()).lessons.length, 1);
+  });
+});
+
+test("compagnon_answer grades both the quiz and the card when both are supplied", async () => {
+  await withSandbox(async (project) => {
+    const { ctx, tools } = makeCtx(project);
+    await plugin.setup(ctx);
+    const lesson = toolNamed(tools, LESSON_TOOL_NAME);
+    const items = toolNamed(tools, ITEMS_TOOL_NAME);
+    const answer = toolNamed(tools, ANSWER_TOOL_NAME);
+
+    const created = await lesson.execute({ action: "create", title: "Both" }, { sessionID: "s1" });
+    const lessonId = created.metadata?.lesson_id as string;
+    const added = await items.execute(
+      {
+        lesson_id: lessonId,
+        quiz: [{ question: "Q?", options: ["a", "b"], answer_index: 1, explanation: "because" }],
+        flashcards: [{ front: "F?", back: "B." }],
+      },
+      { sessionID: "s1" },
+    );
+    const quizId = (added.metadata?.quiz_ids as string[])[0]!;
+    const cardId = (added.metadata?.flashcard_ids as string[])[0]!;
+
+    const both = await answer.execute(
+      { quiz_id: quizId, chosen_index: 1, card_id: cardId, grade: "good" },
+      { sessionID: "s1" },
+    );
+    const text = outputText(both);
+    assert.match(text, /^Correct\./);
+    assert.match(text, /Graded .* good;/);
+    assert.equal(both.metadata?.quiz_id, quizId);
+    assert.equal(both.metadata?.correct, true);
+    assert.equal(both.metadata?.card_id, cardId);
+    assert.equal(both.metadata?.grade, "good");
+
+    const deck = loadDeck(compagnonDir());
+    assert.equal(deck.quizzes[0]?.attempts.length, 1);
+    assert.equal(deck.cards[0]?.reviews, 1);
   });
 });
 

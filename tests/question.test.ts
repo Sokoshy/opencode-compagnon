@@ -27,7 +27,12 @@ import {
   formRepliedIsApproval,
   isQuestionApproval,
   isQuestionApprovalResult,
+  isQuestionFormCreated,
   questionApprovalKey,
+  questionFormApprovalKey,
+  questionFormId,
+  questionFormToolId,
+  questionTextFromInput,
 } from "../src/question.ts";
 
 // ---------------------------------------------------------------------------
@@ -150,6 +155,86 @@ test("form.replied `answer` exact; `form.cancelled` no; `form.created` no", () =
   assert.equal(isQuestionApprovalResult({ status: "error", output: IMPLEMENT_THIS_STEP }), true); // output exact independent
 });
 
+test("form.created identifies the question form; form.replied can require its id", () => {
+  const created = {
+    type: "form.created",
+    data: {
+      form: {
+        id: "f1",
+        sessionID: "s",
+        title: "Implementation checkpoint",
+        metadata: { kind: "question", tool: { id: "call1" } },
+      },
+    },
+  };
+  assert.equal(isQuestionFormCreated(created), true);
+  assert.equal(questionFormId(created), "f1");
+  assert.equal(questionFormToolId(created), "call1");
+
+  const otherKind = { type: "form.created", data: { form: { id: "f2", metadata: { kind: "permission" } } } };
+  assert.equal(isQuestionFormCreated(otherKind), false);
+  assert.equal(questionFormId(otherKind), undefined);
+  assert.equal(questionFormToolId(otherKind), undefined);
+
+  // event-level metadata is also read (verified FormCreated.metadata)
+  const eventMetadata = {
+    type: "form.created",
+    metadata: { kind: "question", tool: { id: "call9" } },
+    data: { form: { id: "f9" } },
+  };
+  assert.equal(isQuestionFormCreated(eventMetadata), true);
+  assert.equal(questionFormToolId(eventMetadata), "call9");
+
+  const allowed = new Set(["f1"]);
+  assert.equal(
+    formRepliedIsApproval(
+      { type: "form.replied", data: { id: "f1", answer: { foo: IMPLEMENT_THIS_STEP } } },
+      allowed,
+    ),
+    true,
+  );
+  // an answer without a matching `form.created` is not an approval when the set is provided
+  assert.equal(
+    formRepliedIsApproval(
+      { type: "form.replied", data: { id: "other", answer: { foo: IMPLEMENT_THIS_STEP } } },
+      allowed,
+    ),
+    false,
+  );
+  assert.equal(
+    formRepliedIsApproval(
+      { type: "form.replied", data: { id: "other", answer: { foo: IMPLEMENT_THIS_STEP } } },
+      new Set(),
+    ),
+    false,
+  );
+  // compatibility: no set keeps the legacy answer-only check
+  assert.equal(
+    formRepliedIsApproval({ type: "form.replied", data: { id: "other", answer: { foo: IMPLEMENT_THIS_STEP } } }),
+    true,
+  );
+
+  // both channels share the tool-id key when `form.created` carries it
+  assert.equal(questionFormApprovalKey(created), "question:call1");
+  assert.equal(questionFormApprovalKey(created), questionApprovalKey("call1"));
+  assert.equal(questionFormApprovalKey(otherKind), null);
+  const keys = new Set<string>();
+  assert.equal(approveOnce(keys, questionFormApprovalKey(created)!), true);
+  assert.equal(approveOnce(keys, questionApprovalKey("call1")), false);
+  assert.equal(formApprovalKey("f1"), "form:f1"); // legacy key stays available
+});
+
+test("questionTextFromInput: native questions[0].question first, legacy question fallback", () => {
+  assert.equal(questionTextFromInput({ questions: [{ question: "native" }] }), "native");
+  assert.equal(questionTextFromInput({ questions: [{ question: "native" }], question: "legacy" }), "native");
+  assert.equal(questionTextFromInput({ question: "legacy" }), "legacy");
+  assert.equal(questionTextFromInput({ questions: [{ question: "" }], question: "legacy" }), "legacy");
+  assert.equal(questionTextFromInput({ questions: [] }), undefined);
+  assert.equal(questionTextFromInput({ questions: [{ header: "x" }] }), undefined);
+  assert.equal(questionTextFromInput(null), undefined);
+  assert.equal(questionTextFromInput("question"), undefined);
+});
+
 // ---------------------------------------------------------------------------
 // `execute.after` — `event.tool==="question"` + `status==="completed"` + result
 // ---------------------------------------------------------------------------
@@ -206,6 +291,26 @@ test("isQuestionApprovalResult searches ONLY output/content/metadata/string", ()
   assert.equal(isQuestionApprovalResult({ output: { k: IMPLEMENT_THIS_STEP } }), false); // output string exact
   assert.equal(isQuestionApprovalResult(null), false);
   assert.equal(isQuestionApprovalResult(IMPLEMENT_THIS_STEP.length), false);
+});
+
+test("execute.after: native answers (`string[][]`) flattened; exact value only, no substring", () => {
+  const base = { tool: QUESTION_TOOL_NAME, status: "completed", id: "call1", sessionID: "s", input: {} };
+
+  // real native shape `{ output: { answers: [["Implement this step"]] } }`
+  assert.equal(executeAfterIsApproval({ ...base, result: { output: { answers: [[IMPLEMENT_THIS_STEP]] } } }), true);
+  assert.equal(executeAfterIsApproval({ ...base, result: { output: { answers: [IMPLEMENT_THIS_STEP] } } }), true);
+  assert.equal(
+    executeAfterIsApproval({ ...base, result: { metadata: { answers: [[IMPLEMENT_THIS_STEP]] } } }),
+    true,
+  );
+
+  // strict: no trim, no substring, no bare non-array answers
+  assert.equal(executeAfterIsApproval({ ...base, result: { output: { answers: [[" Implement this step"]] } } }), false);
+  assert.equal(executeAfterIsApproval({ ...base, result: { output: { answers: [["Implement this step "]] } } }), false);
+  assert.equal(executeAfterIsApproval({ ...base, result: { output: { answers: "Implement this step" } } }), false);
+  assert.equal(executeAfterIsApproval({ ...base, result: { output: { answers: [{ text: IMPLEMENT_THIS_STEP }] } } }), false);
+  assert.equal(executeAfterIsApproval({ ...base, result: { content: `Answer: ${IMPLEMENT_THIS_STEP}` } }), false);
+  assert.equal(executeAfterIsApproval({ ...base, result: { content: ` ${IMPLEMENT_THIS_STEP} ` } }), false);
 });
 
 // ---------------------------------------------------------------------------
@@ -314,6 +419,49 @@ test("approveImplementationCheckpoint no-op off; approvalListeners no-op off", (
   assert.equal(approval.approved("off"), false);
 });
 
+test("per-session flags: A does not credit B; consumeStep/clearSession are scoped", () => {
+  const gates = new Map<string, ReturnType<typeof createGateState>>();
+  const gateFor = (sid: string) => {
+    let gate = gates.get(sid);
+    if (!gate) {
+      gate = createGateState(false);
+      gates.set(sid, gate);
+    }
+    return gate;
+  };
+  const approval = createQuestionApproval(() => false, gateFor);
+
+  assert.equal(approval.approveImplementationCheckpoint("A", "step A"), true);
+  assert.equal(approval.stepApproved("A"), true);
+  assert.equal(approval.stepApproved("B"), false);
+  assert.equal(approval.approved("B"), false);
+  assert.equal(gates.get("A")?.budget, MUTATION_BUDGET); // credited A's gate only
+  assert.equal(gates.has("B"), false);
+  assert.equal(approval.stepApprovedThisTurn, true); // aggregate stays compatible
+
+  // B consuming its (empty) turn must not clear A.
+  approval.consumeStep("B");
+  assert.equal(approval.stepApproved("A"), true);
+
+  approval.newTurn("B");
+  assert.equal(approval.stepApproved("A"), true);
+  approval.consumeStep("A");
+  assert.equal(approval.stepApproved("A"), false);
+  assert.equal(approval.approved("A"), true); // approvedOnce survives a consumed turn
+
+  // Dedupe keys are scoped so clearSession can drop only this session's keys.
+  assert.equal(approval.approveOnce(questionApprovalKey("call-a"), "A"), true);
+  approval.clearSession("A");
+  assert.equal(approval.approvalKeys.has(questionApprovalKey("call-a")), false);
+  assert.equal(approval.approved("A"), false);
+
+  // Legacy no-arg newTurn still resets every session.
+  approval.approveImplementationCheckpoint("C", "step C");
+  assert.equal(approval.stepApprovedThisTurn, true);
+  approval.newTurn();
+  assert.equal(approval.stepApprovedThisTurn, false);
+});
+
 // ---------------------------------------------------------------------------
 // No invented API; `promptGuidelines` no; `QuestionRejectedError` no; no nested
 // ---------------------------------------------------------------------------
@@ -384,7 +532,7 @@ test("QUESTION_SYSTEM + QUESTION_SKILL_GUIDELINES: no `promptGuidelines`; native
 // Registered `compagnon` / `compagnon-review` content: `compagnon_question` -> `question`
 // ---------------------------------------------------------------------------
 
-test("registered skill content: no `compagnon_question`; `fffind` untouched", () => {
+test("registered skill content: no `compagnon_question`; no pi-only `fffind`", () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const skill = fs.readFileSync(path.join(root, "skills", "compagnon", "SKILL.md"), "utf8");
   const review = fs.readFileSync(path.join(root, "skills", "compagnon-review", "SKILL.md"), "utf8");
@@ -395,7 +543,7 @@ test("registered skill content: no `compagnon_question`; `fffind` untouched", ()
   }
   // `compagnon_question` -> `question`
   assert.equal(/\bquestion\b/.test(skill), true);
-  assert.equal(skill.includes("fffind"), true); // not modified `fffind`
+  assert.equal(skill.includes("fffind"), false); // OpenCode uses glob/grep/read
   assert.equal(skill.includes(PRESENT_TO_IMPLEMENT) || skill.includes(IMPLEMENT_THIS_STEP), true);
   assert.equal(behavior.includes("Present this step → Implement this step"), true);
   assert.equal(behavior.includes(CONFIRM_AND_CONTINUE), true);

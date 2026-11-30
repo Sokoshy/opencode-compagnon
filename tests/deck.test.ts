@@ -798,3 +798,114 @@ test("audit externe (bonus): answerIndex hors bornes → le quiz est droppé, ja
 	assert.equal(loadDeck(dir).quizzes.length, 0, "rien n'a été écrit");
 	fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("normalisation: answerIndex négatif/non entier droppe le quiz, ease et interval bornés", (t) => {
+	const dir = tempDeck(t);
+	fs.writeFileSync(
+		deckFilePath(dir),
+		JSON.stringify({
+			version: 1,
+			lessons: [],
+			cards: [
+				{
+					id: "card_huge",
+					lessonId: "lesson_x",
+					front: "f",
+					back: "b",
+					tags: [],
+					ease: 1e300,
+					interval: 1e300,
+					reviews: 0,
+					lapses: 0,
+					createdAt: 1,
+					due: 1,
+					lastReviewed: null,
+				},
+			],
+			quizzes: [
+				{ id: "quiz_neg", options: ["a", "b"], answerIndex: -1 },
+				{ id: "quiz_float", options: ["a", "b"], answerIndex: 0.5 },
+				{ id: "quiz_ok", options: ["a", "b"], answerIndex: 1 },
+			],
+			activity: [],
+		}),
+	);
+	const deck = loadDeck(dir);
+	assert.deepEqual(deck.quizzes.map((quiz) => quiz.id), ["quiz_ok"]);
+	assert.equal(deck.quizzes[0].answerIndex, 1);
+	assert.equal(deck.cards[0].ease, 100, "ease ne peut pas dépasser 100");
+	assert.equal(deck.cards[0].interval, 36500, "interval ne peut pas dépasser 100 ans");
+	assert.doesNotThrow(() => new Date(deck.cards[0].due).toISOString());
+	for (let i = 0; i < 5; i += 1) {
+		assert.doesNotThrow(() => gradeCard(dir, { card_id: "card_huge", grade: "easy" }));
+	}
+	const graded = loadDeck(dir).cards[0];
+	assert.ok(graded.ease <= 100 && graded.interval <= 36500, "la notation garde les mêmes bornes");
+	assert.doesNotThrow(() => new Date(graded.due).toISOString());
+});
+
+test("completeLesson: une liste changes vide ne remplace pas les changes existants", (t) => {
+	const dir = tempDeck(t);
+	const lesson = createLesson(dir, { title: "Changes" }, "/x/changes");
+	const changes = [{ file: "a.ts", what: "added a", why: "because" }];
+	addItems(dir, { lesson_id: lesson.id, changes });
+
+	const kept = completeLesson(dir, { lesson_id: lesson.id });
+	assert.deepEqual(kept.lesson.changes, changes, "changes existants conservés");
+	const alsoKept = completeLesson(dir, { lesson_id: lesson.id, changes: [] });
+	assert.deepEqual(alsoKept.lesson.changes, changes, "une liste vide ne les efface pas");
+
+	const replaced = [{ file: "b.ts", what: "added b", why: "new" }];
+	const updated = completeLesson(dir, { lesson_id: lesson.id, changes: replaced });
+	assert.deepEqual(updated.lesson.changes, replaced, "une vraie liste remplace");
+});
+
+test("concepts: une miss-card ne double-compte pas la réponse du quiz source", () => {
+	const now = 100 * DAY;
+	const wrong = unitQuiz("quiz_miss_src", { tags: ["dedup"], attempts: [unitAttempt(false)] });
+	const right = unitQuiz("quiz_right", { tags: ["dedup"], attempts: [unitAttempt(true)] });
+	const miss = unitCard("card_miss_dedup", {
+		tags: ["dedup", MISSED_TAG],
+		fromQuiz: "quiz_miss_src",
+		firstTry: false,
+		interval: 30,
+		reviews: 4,
+		createdAt: now,
+	});
+
+	const withSource = deriveConcepts({ ...emptyDeck(), cards: [miss], quizzes: [wrong, right] }, now);
+	assert.equal(withSource.dedup.firstTry, 0.5, "quiz seul compté: 1 correct sur 2");
+
+	const orphan = deriveConcepts({ ...emptyDeck(), cards: [miss] }, now);
+	assert.equal(orphan.dedup.firstTry, 0, "sans quiz source, la carte porte la réponse");
+});
+
+test("quiz attempts: première réponse + 20 dernières, à l'écriture et au chargement", (t) => {
+	const dir = tempDeck(t);
+	const lesson = createLesson(dir, { title: "Attempts" }, "/x/attempts");
+	const { quizzes } = addItems(dir, {
+		lesson_id: lesson.id,
+		quiz: [{ question: "q", options: ["a", "b"], answer_index: 0 }],
+	});
+	for (let i = 0; i < 50; i += 1) {
+		answerQuiz(dir, { quiz_id: quizzes[0].id, chosen_index: i === 0 ? 0 : 1 });
+	}
+	let stored = loadDeck(dir).quizzes[0];
+	assert.equal(stored.attempts.length, 21, "le deck ne grossit pas indéfiniment");
+	assert.equal(stored.attempts[0].chosen, 0, "la première réponse est gardée");
+	assert.equal(stored.attempts[20].chosen, 1, "la dernière réponse est gardée");
+
+	const raw = JSON.parse(fs.readFileSync(deckFilePath(dir), "utf8"));
+	raw.quizzes[0].attempts = Array.from({ length: 100 }, (_, i) => ({
+		at: i,
+		chosen: 0,
+		correct: true,
+		source: "agent",
+		reported: true,
+	}));
+	fs.writeFileSync(deckFilePath(dir), JSON.stringify(raw));
+	stored = loadDeck(dir).quizzes[0];
+	assert.equal(stored.attempts.length, 21, "la normalisation cape aussi un deck hostile");
+	assert.equal(stored.attempts[0].at, 0, "la première reste");
+	assert.equal(stored.attempts[20].at, 99, "la plus récente reste");
+});

@@ -100,9 +100,9 @@ price" — again, no engineering noun.
 The three checkpoint **names** and their `✦ <Type> : <description>` callouts do
 not change (`Build checkpoint`, `Design checkpoint`, `Implementation
 checkpoint`, `Implementation report`, `System check`, `Concept`, `Why this
-matters`). The tool does not change either: `compagnon_question`, one question, 2–4
-options, `grants: "implement"` on the Implementation checkpoint. Only the
-wording is translated.
+matters`). The tool does not change either: the native `question` tool, one
+question, 2–4 options, and the exact answer `Implement this step` on the
+Implementation checkpoint. Only the wording is translated.
 
 - **Build checkpoint** — a method question of the domain: how would you split
   this, what must be decided first, what should the first draft prove? Example:
@@ -118,7 +118,7 @@ wording is translated.
   "I'll draft scene 3 in third person, past tense, about 900 words, in the voice
   of scene 1; the scope is the scene, not the chapter, and the check is a
   read-through against the continuity sheet." Same options `Implement this step`
-  / `Discuss`, same budget, same record of approval.
+  / `Discuss`, same approval record and the same exact answer.
 - **Implementation report** — what changed, where (file and section), how (voice,
   structure, mechanism), why it fits the design, and the checks actually run:
   word count, chronology against the continuity sheet, read-through for
@@ -135,6 +135,8 @@ already suffices.
 
 The gate protects the **artifact file** exactly as it protects code. Do not
 adapt it, negotiate it, or describe it in domain words as if its rules differed.
+The gate is off by default, per session; when the learner arms it
+(`/compagnon gate on`):
 
 - Write tools stay blocked until an Implementation checkpoint is approved for
   this step; the budget, the deny reason, the `.compagnon/**` and
@@ -142,10 +144,11 @@ adapt it, negotiate it, or describe it in domain words as if its rules differed.
   [min] <reason>`, `gate off`) are the learner's, unchanged.
 - The manuscript, the rules document or the lyric file is a **normal file**: it
   needs approval like a source file, and it is not an exempt path.
-- At level ≥3 the coarse shape-check still runs on the same text. Markdown and
-  text artifacts are judged by added lines (40 per write); code files by
-  statements per body. So a 60-line prose dump is refused with the same hint
-  ladder as a giant function: split the step, don't argue with the gate.
+- At level ≥3, when the gate is armed, the coarse shape-check still runs on the
+  same text. Markdown and text artifacts are judged by added lines (40 per
+  write); code files by statements per body. So a 60-line prose dump is refused
+  with the same hint ladder as a giant function: split the step, don't argue
+  with the gate.
 - The shape-check has no notion of a "chapter" or a "scene". That is why the
   level ≥3 boundary has to be stated in the checkpoint wording — the machine
   counts lines, the teaching names the boundary.

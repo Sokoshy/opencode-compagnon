@@ -114,6 +114,11 @@ const LIVE_WINDOW_MS = 2 * 60 * MINUTE_MS;
 
 const DEFAULT_EASE = 2.5;
 const MIN_EASE = 1.3;
+/** Upper bounds keep a hostile/hand-edited deck from overflowing dates. */
+const MAX_EASE = 100;
+const MAX_INTERVAL_DAYS = 36500;
+/** Attempts kept per quiz: the first answer plus the 20 latest. */
+const MAX_ATTEMPTS = 21;
 /** Maturity threshold, days (doc/06: "maturité ≥ 21 jours"). */
 export const MATURE_INTERVAL_DAYS = 21;
 /** Below this interval a card is still consolidating ("zone learning"), days. */
@@ -402,8 +407,8 @@ function normalizeCard(raw: unknown): Card | null {
     front: str(raw.front),
     back: str(raw.back),
     tags: strList(raw.tags),
-    ease: Math.max(MIN_EASE, finite(raw.ease) ?? DEFAULT_EASE),
-    interval: Math.max(0, finite(raw.interval) ?? 0),
+    ease: Math.min(MAX_EASE, Math.max(MIN_EASE, finite(raw.ease) ?? DEFAULT_EASE)),
+    interval: Math.min(MAX_INTERVAL_DAYS, Math.max(0, finite(raw.interval) ?? 0)),
     reviews: count(raw.reviews),
     lapses: count(raw.lapses),
     createdAt,
@@ -426,13 +431,22 @@ function normalizeAttempt(raw: Record<string, unknown>): QuizAttempt {
   };
 }
 
+/** Keep the first answer plus the 20 latest: a retried quiz never grows forever. */
+function capAttempts(attempts: QuizAttempt[]): QuizAttempt[] {
+  if (attempts.length <= MAX_ATTEMPTS) return attempts;
+  return [attempts[0], ...attempts.slice(-(MAX_ATTEMPTS - 1))];
+}
+
 /** One quiz, repaired with defaults. An out-of-range answer index drops the
  * quiz entirely: clamping to 0 would silently teach that option 0 is correct
  * (audit externe, même famille que M1 — un deck hostile ne doit pas tromper). */
 function normalizeQuiz(raw: unknown): Quiz | null {
   if (!isEmptyObject(raw) || typeof raw.id !== "string" || !isSafeId(raw.id)) return null;
   const options = strList(raw.options);
-  const answerIndex = count(raw.answerIndex);
+  if (typeof raw.answerIndex !== "number" || !Number.isInteger(raw.answerIndex) || raw.answerIndex < 0) {
+    return null;
+  }
+  const answerIndex = raw.answerIndex;
   if (answerIndex >= options.length) return null;
   const kind = (QUIZ_KINDS as readonly string[]).includes(str(raw.kind)) ? (raw.kind as QuizKind) : "check";
   return {
@@ -445,7 +459,7 @@ function normalizeQuiz(raw: unknown): Quiz | null {
     explanation: str(raw.explanation),
     tags: strList(raw.tags),
     createdAt: finite(raw.createdAt) ?? 0,
-    attempts: records(raw.attempts).map(normalizeAttempt),
+    attempts: capAttempts(records(raw.attempts).map(normalizeAttempt)),
     ...(raw.seen === true ? { seen: true } : {}),
   };
 }
@@ -854,7 +868,7 @@ export function completeLesson(dir: string, input: CompleteLessonInput): Complet
   return mutate(dir, (db) => {
     const lesson = findLesson(db, input.lesson_id);
     if (input.summary) lesson.summary = input.summary;
-    if (input.changes) lesson.changes = input.changes;
+    if (input.changes && input.changes.length > 0) lesson.changes = input.changes;
     if (input.concepts) lesson.concepts = [...input.concepts];
     const now = Date.now();
     lesson.status = "done";
@@ -916,6 +930,7 @@ export function answerQuiz(dir: string, input: AnswerQuizInput): AnswerQuizResul
     const correct = input.chosen_index === quiz.answerIndex;
     // Dashboard answers are handed back to the agent later (takeUnreported).
     quiz.attempts.push({ at: now, chosen: input.chosen_index, correct, source, reported: source !== "dashboard" });
+    if (quiz.attempts.length > MAX_ATTEMPTS) quiz.attempts = capAttempts(quiz.attempts);
     logActivity(db, correct ? "quiz_correct" : "quiz_wrong", now);
 
     const firstTry = quiz.attempts[0].correct;
@@ -1005,14 +1020,14 @@ export function schedule(card: Card, grade: Grade, now: number = Date.now()): Ca
   if (q === 0) {
     card.lapses += 1;
     card.interval = 0;
-    card.ease = Math.max(MIN_EASE, card.ease - 0.2);
+    card.ease = Math.min(MAX_EASE, Math.max(MIN_EASE, card.ease - 0.2));
     card.due = now + LAPSE_DELAY_MS;
     return card;
   }
   const prev = card.interval;
   const next = prev === 0 ? [0, 1, 1, 3][q] : prev * [0, 1.2, card.ease, card.ease * 1.3][q];
-  card.ease = Math.max(MIN_EASE, card.ease + [0, -0.15, 0, 0.15][q]);
-  card.interval = Math.max(1, Math.round(next * 10) / 10);
+  card.ease = Math.min(MAX_EASE, Math.max(MIN_EASE, card.ease + [0, -0.15, 0, 0.15][q]));
+  card.interval = Math.min(MAX_INTERVAL_DAYS, Math.max(1, Math.round(next * 10) / 10));
   card.due = now + card.interval * DAY_MS;
   return card;
 }
@@ -1255,7 +1270,8 @@ function rate(successes: number, total: number): number {
  *               shaky nor mature yet: `solid` must be earned ("raise slowly").
  *
  * `firstTry` counts the first attempt of every tagged quiz AND every card that
- * carries a `firstTry` (miss-cards, our addition); `null` when nothing has been
+ * carries a `firstTry` (miss-cards, our addition) whose quiz source no longer
+ * exists — the quiz already carries that same first answer. `null` when nothing has been
  * answered — the `rate-limiting` example of doc/06. `since` is the number of
  * days since the tag's first card/quiz, so a fresh concept reads `since: 0`.
  *
@@ -1273,6 +1289,7 @@ export function deriveConcepts(db: DeckData, now: number = Date.now()): Record<s
   };
   for (const card of db.cards) for (const tag of card.tags) if (tag !== MISSED_TAG) group(tag).cards.push(card);
   for (const quiz of db.quizzes) for (const tag of quiz.tags) if (tag !== MISSED_TAG) group(tag).quizzes.push(quiz);
+  const quizIds = new Set(db.quizzes.map((quiz) => quiz.id));
 
   const out: Record<string, ConceptState> = {};
   for (const tag of [...groups.keys()].sort()) {
@@ -1285,7 +1302,13 @@ export function deriveConcepts(db: DeckData, now: number = Date.now()): Record<s
       const first = quiz.attempts[0];
       if (first) answers.push(first.correct);
     }
-    for (const card of cards) if (card.firstTry !== null) answers.push(card.firstTry);
+    for (const card of cards) {
+      // A miss-card mirrors its quiz's first answer: count it only when the
+      // quiz source is gone, or the same answer would be weighted twice.
+      if (card.firstTry === null) continue;
+      if (card.fromQuiz !== undefined && quizIds.has(card.fromQuiz)) continue;
+      answers.push(card.firstTry);
+    }
     const firstTry = answers.length ? rate(answers.filter(Boolean).length, answers.length) : null;
     // First activity of the tag: its earliest card or quiz. A loop, not
     // Math.min(...spread): a mature deck can hold tens of thousands of cards.

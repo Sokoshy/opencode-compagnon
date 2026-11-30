@@ -207,7 +207,7 @@ const STATEMENT_KEYWORD =
 
 /** Marqueurs explicitement autorisés à tenir lieu de corps (contrat doc/05). */
 const MARKERS =
-  /À COMPLÉTER|A COMPLETER|TODO|FIXME|not implemented|unimplemented|NotImplemented(?:Error|Exception)|\bpass\b|(?:^|[^.\w])\.\.\.(?:[^.\w]|$)/i;
+  /À COMPLÉTER|A COMPLETER|\bTODO\b|\bFIXME\b|not implemented|unimplemented|NotImplemented(?:Error|Exception)|\bpass\b|(?:^|[^.\w])\.\.\.(?:[^.\w]|$)/i;
 
 /** Commentaire de ligne (toutes familles). `;` isolé = terminaison structurelle. */
 function isCommentLine(trimmed: string): boolean {
@@ -276,6 +276,11 @@ function isSignature(code: string): boolean {
   if (/^(?:export\s+)?(?:const|let|var)\s+[\w$]+\s*(?::[^=]+)?=\s*(?:async\s*)?\([^)]*\)\s*(?::[^=]+)?=>/.test(t)) return true;
   // membre de données / annotation de type : `id: string;`, `total?: number`
   if (/^[\w$]+\??\s*:\s*[^=;(){},[\]]+[,;]?$/.test(t)) return true;
+  // entrée de dictionnaire à clé citée : `"host": "localhost",`
+  if (/^["'][^"']+["']\s*:\s*[^=;(){},[\]]+[,;]?$/.test(t)) return true;
+  // la même entrée après retrait des chaînes laisse `: ,` ou `: 8080,`
+  // (clé citée + valeur littérale) : ce n'est pas un statement.
+  if (/^:\s*[^=;(){},[\]]*[,;]?$/.test(t)) return true;
   // membre d'interface / signature typée : `login(e: string): void`
   if (/^[\w$<>[\],\s.?*&|:]+\s+[\w$]+\s*\([^()]*\)\s*(?::\s*[\w$<>[\],\s.|?]+)?$/.test(t)) return true;
   // méthode avec modificateurs : `public run(a: T): void`

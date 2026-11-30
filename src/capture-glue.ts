@@ -26,14 +26,25 @@ import { discoverStateDir } from "./state.ts";
 // Dashboard quiz report (Phase 1/5 coherence)
 // ---------------------------------------------------------------------------
 
+const MAX_REPORT_ITEMS = 20;
+const MAX_REPORT_QUESTION = 120;
+
+function reportQuestion(question: unknown): string {
+  const text = typeof question === "string" ? question.replace(/\s+/g, " ").trim() : "";
+  const clipped = text.length > MAX_REPORT_QUESTION ? `${text.slice(0, MAX_REPORT_QUESTION - 3)}...` : text;
+  return `"${clipped}"`;
+}
+
 /** One mechanical line for `takeUnreported` rows; same wording as pi. */
 export function formatQuizReport(unreported: ReadonlyArray<UnreportedAnswer>): string {
   const rows = Array.isArray(unreported) ? unreported : [];
   const correct = rows.filter((row) => row && row.correct === true).length;
   const missed = rows.filter((row) => row && row.correct !== true);
+  const shown = missed.slice(0, MAX_REPORT_ITEMS);
+  const more = missed.length > shown.length ? ` (+${missed.length - shown.length} more)` : "";
   const missedLine =
-    missed.length > 0
-      ? ` Missed: ${missed.map((row) => `"${row.question}"`).join("; ")} → clarify each in ONE phrase.`
+    shown.length > 0
+      ? ` Missed: ${shown.map((row) => reportQuestion(row.question)).join("; ")}${more} → clarify each in ONE phrase.`
       : "";
   return `Dashboard quiz report (${rows.length} answer${rows.length > 1 ? "s" : ""}: ${correct} correct).${missedLine}`;
 }
@@ -87,14 +98,18 @@ export function resultText(result: unknown): string {
 // ---------------------------------------------------------------------------
 
 const QUIZ_ID_RE = /quiz_[a-z0-9]+/g;
-const MAX_SCAN_DEPTH = 6;
 const MAX_SCAN_CHARS = 1_000_000;
+const MAX_PRESENTED_QUIZ_IDS = 50;
 
 /**
  * Collect `quiz_[a-z0-9]+` ids from session messages, deduplicated.
  * When `assistantMessageID` matches one or more messages, only those are
- * scanned; otherwise every provided message is scanned. Depth and total string
- * budget are bounded, and any unknown shape yields `[]` (never throws).
+ * scanned; when it matches none, `[]` is returned (a missing correlation must
+ * not turn tool output into "presented"). Only text fields are scanned —
+ * `content` text parts and a top-level `text` — never tool results or
+ * metadata, where "I added quiz_…" is prose, not a presentation.
+ * Total string budget and the returned id count are bounded, and any unknown
+ * shape yields `[]` (never throws).
  */
 export function extractPresentedQuizIds(messages: unknown, assistantMessageID?: string): string[] {
   try {
@@ -107,35 +122,46 @@ export function extractPresentedQuizIds(messages: unknown, assistantMessageID?: 
           typeof message === "object" &&
           (message as { id?: unknown }).id === assistantMessageID,
       );
-      if (matching.length > 0) roots = matching;
+      if (matching.length === 0) return [];
+      roots = matching;
     }
 
     const ids: string[] = [];
     const seen = new Set<string>();
     let budget = MAX_SCAN_CHARS;
-    const visit = (value: unknown, depth: number): void => {
-      if (budget <= 0 || depth > MAX_SCAN_DEPTH) return;
-      if (typeof value === "string") {
-        const text = value.length > budget ? value.slice(0, budget) : value;
-        budget -= text.length;
-        const re = new RegExp(QUIZ_ID_RE.source, "g");
-        for (const match of text.matchAll(re)) {
-          const id = match[0];
-          if (!seen.has(id)) {
-            seen.add(id);
-            ids.push(id);
-          }
+    const scan = (value: unknown): void => {
+      if (typeof value !== "string" || budget <= 0 || ids.length >= MAX_PRESENTED_QUIZ_IDS) return;
+      const text = value.length > budget ? value.slice(0, budget) : value;
+      budget -= text.length;
+      const re = new RegExp(QUIZ_ID_RE.source, "g");
+      for (const match of text.matchAll(re)) {
+        if (ids.length >= MAX_PRESENTED_QUIZ_IDS) return;
+        const id = match[0];
+        if (!seen.has(id)) {
+          seen.add(id);
+          ids.push(id);
         }
-        return;
       }
-      if (value === null || typeof value !== "object") return;
-      if (Array.isArray(value)) {
-        for (const item of value) visit(item, depth + 1);
-        return;
-      }
-      for (const item of Object.values(value as Record<string, unknown>)) visit(item, depth + 1);
     };
-    for (const root of roots) visit(root, 0);
+    for (const root of roots) {
+      if (typeof root === "string") {
+        scan(root);
+        continue;
+      }
+      if (root === null || typeof root !== "object") continue;
+      const message = root as { text?: unknown; content?: unknown };
+      scan(message.text);
+      if (typeof message.content === "string") {
+        scan(message.content);
+        continue;
+      }
+      if (!Array.isArray(message.content)) continue;
+      for (const part of message.content) {
+        if (part === null || typeof part !== "object") continue;
+        const p = part as { type?: unknown; text?: unknown };
+        if (p.type === "text") scan(p.text);
+      }
+    }
     return ids;
   } catch {
     return [];
@@ -149,8 +175,12 @@ export function extractPresentedQuizIds(messages: unknown, assistantMessageID?: 
 export interface TurnBuffer {
   /** Record a completed tool result; error/off/non-capture tools are ignored. */
   record(sessionID: string, tool: string, status: string, result: unknown): void;
+  /** Copy of the session's mutations without removing them. */
+  peek(sessionID: string): TurnMutation[];
   /** Remove and return the session's mutations (empty when none). */
   drain(sessionID: string): TurnMutation[];
+  /** Put mutations back after a failed flush (tool+path duplicates collapse). */
+  restore(sessionID: string, mutations: TurnMutation[]): void;
   /** Drop every session buffer (cleanup). */
   clear(): void;
 }
@@ -195,6 +225,34 @@ export function createTurnBuffer(isOff: (sid: string) => boolean = () => false):
         return entry.mutations.slice();
       } catch {
         return [];
+      }
+    },
+    peek(sessionID: string): TurnMutation[] {
+      try {
+        const entry = entries.get(sessionID);
+        return entry ? entry.mutations.slice() : [];
+      } catch {
+        return [];
+      }
+    },
+    restore(sessionID: string, mutations: TurnMutation[]): void {
+      try {
+        if (typeof sessionID !== "string" || sessionID === "" || !Array.isArray(mutations)) return;
+        if (mutations.length === 0) return;
+        let entry = entries.get(sessionID);
+        if (!entry) {
+          entry = { mutations: [] };
+          entries.set(sessionID, entry);
+        }
+        for (const mutation of mutations) {
+          if (!mutation || typeof mutation.tool !== "string" || typeof mutation.path !== "string") continue;
+          const duplicate = entry.mutations.some(
+            (seen) => seen.tool === mutation.tool && seen.path === mutation.path,
+          );
+          if (!duplicate) entry.mutations.push(mutation);
+        }
+      } catch {
+        // capture never breaks a tool call
       }
     },
     clear(): void {
@@ -250,12 +308,20 @@ export function flushSession(sessionID: string, deps: FlushSessionDeps): Capture
 
     const now = typeof deps.now === "number" && Number.isFinite(deps.now) ? deps.now : Date.now();
     const dir = compagnonDir();
+    const project = typeof deps.cwd === "string" && deps.cwd !== "" ? path.basename(deps.cwd) : undefined;
     const result = flushCapture(dir, {
       mutations,
       presentedQuizIds: presented,
       validated,
+      project,
       now,
     });
+    // A failed save keeps the mutations (and the turn flags) for the next
+    // flush; nothing derived is written before the deck itself is safe.
+    if (result.ok === false) {
+      deps.buffer.restore(sessionID, mutations);
+      return result;
+    }
     try {
       deps.approval.newTurn();
     } catch {

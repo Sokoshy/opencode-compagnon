@@ -69,8 +69,8 @@
  *  - `getPage()` is called once and cached; if it throws or returns empty
  *    (index.ts wiring not finished), the page is read from
  *    `../dashboard/dashboard.html` next to this module, so the server works
- *    either way. BUILD = sha1(page + this file's source).slice(0,12), like
- *    lwc: a session running newer code never reuses an older dashboard.
+ *    either way. BUILD = sha1(page + server/deck/config sources).slice(0,12),
+ *    like lwc: a session running newer code never reuses an older dashboard.
  *  - lwc's agent header / mode / fonts routes are NOT ported: no agents here
  *    (deck.ts decision D22), `mode` belongs to config.ts and is merged into
  *    `progress` by this server, and the page uses system fonts (zero files).
@@ -111,10 +111,8 @@ const HOST = "127.0.0.1";
 const PORT_SCAN = 10;
 /** POST body cap: bigger → socket destroyed (invariant, lwc's 1e6). */
 const MAX_BODY_BYTES = 1_000_000;
-/** A viewer tab polled less than 10 s ago (viewerActive). */
-const VIEWER_WINDOW_MS = 10_000;
 /** Timeout of the health probe used while scanning ports. */
-const HEALTH_TIMEOUT_MS = 800;
+const HEALTH_TIMEOUT_MS = 250;
 
 export interface DashboardOptions {
 	/** `~/.compagnon` (config). */
@@ -132,8 +130,8 @@ export interface DashboardHandle {
 	url(): string | null;
 	/** Idempotent close (called on session_shutdown). */
 	stop(): void;
-	/** True when a tab polled /api/stamp or /api/state less than 10 s ago. */
-	viewerActive(): Promise<boolean>;
+	/** True when this handle owns the listener (false when it reused another session's). */
+	owned?(): boolean;
 }
 
 /** One quiz of the /api/state pool — WITHOUT answerIndex (invariant 4). */
@@ -172,6 +170,25 @@ interface BodyResult {
 	ok: boolean;
 	tooLarge: boolean;
 	value?: unknown;
+}
+
+/** Host allowlist: loopback name/address + the serving port (`:80` may be implicit). */
+export function isAllowedHost(host: string | undefined, port: number): boolean {
+	const value = String(host ?? "").toLowerCase();
+	if (value === `${HOST}:${port}` || value === `localhost:${port}`) return true;
+	if (port === 80) return value === HOST || value === "localhost";
+	return false;
+}
+
+/** Pure BUILD fingerprint: page + the sources that shape the served API. */
+export function computeBuildFingerprint(
+	page: string,
+	sources: ReadonlyArray<string | Uint8Array> = [],
+): string {
+	const hash = crypto.createHash("sha1");
+	hash.update(page);
+	for (const source of sources) hash.update(source);
+	return hash.digest("hex").slice(0, 12);
 }
 
 /** GET /api/health on a port, like lwc's probe. null when nobody answers. */
@@ -213,6 +230,20 @@ function listenLoopback(server: http.Server, port: number): Promise<boolean> {
 	});
 }
 
+/** Close a server best-effort (never throws, works even while binding). */
+function closeServer(server: http.Server): void {
+	try {
+		server.close();
+	} catch {
+		/* already closed */
+	}
+	try {
+		server.closeAllConnections();
+	} catch {
+		/* older node: close() alone is enough */
+	}
+}
+
 /**
  * Create the dashboard handle. Starting is lazy and asynchronous (invariant 7):
  * nothing listens until start() is called, and the factory itself opens no
@@ -221,8 +252,12 @@ function listenLoopback(server: http.Server, port: number): Promise<boolean> {
 export function createDashboard(opts: DashboardOptions): DashboardHandle {
 	let running: Running | null = null;
 	// Set when start() reused another session's server (same BUILD): we do not
-	// own it, stop() must not close it, but url()/viewerActive() still report it.
+	// own it, stop() must not close it, but url() still reports it.
 	let reusedUrl: string | null = null;
+	/** Shared in-flight start (double start() → one listener, same URL). */
+	let starting: Promise<string | null> | null = null;
+	/** Bumped by stop(); an in-flight start notices and closes what it bound. */
+	let generation = 0;
 	let lastSeen = 0;
 	let pageCache: string | null = null;
 	let buildCache: string | null = null;
@@ -247,17 +282,18 @@ export function createDashboard(opts: DashboardOptions): DashboardHandle {
 		return page;
 	}
 
-	/** BUILD fingerprint: page + this server's source, like lwc. */
+	/** BUILD fingerprint: page + server/deck/config sources, like lwc. */
 	function buildFingerprint(): string {
 		if (buildCache != null) return buildCache;
-		const hash = crypto.createHash("sha1");
-		hash.update(readPage());
-		try {
-			hash.update(fs.readFileSync(fileURLToPath(import.meta.url)));
-		} catch {
-			hash.update(APP_ID);
+		const sources: Array<string | Uint8Array> = [];
+		for (const file of ["./dashboard-server.ts", "./deck.ts", "./config.ts"]) {
+			try {
+				sources.push(fs.readFileSync(fileURLToPath(new URL(file, import.meta.url))));
+			} catch {
+				sources.push(`missing:${file}`);
+			}
 		}
-		const value = hash.digest("hex").slice(0, 12);
+		const value = computeBuildFingerprint(readPage(), sources);
 		buildCache = value;
 		return value;
 	}
@@ -277,7 +313,8 @@ export function createDashboard(opts: DashboardOptions): DashboardHandle {
 			// Audit release M1: defense in depth — even if a value ever slipped
 			// through escaping, nothing can be fetched from another origin.
 			headers["Content-Security-Policy"] =
-				"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'";
+				"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+			headers["X-Frame-Options"] = "DENY"; // clickjacking defense in depth
 		}
 		try {
 			res.writeHead(status, headers);
@@ -370,9 +407,11 @@ export function createDashboard(opts: DashboardOptions): DashboardHandle {
 		// Origin==Host check alone is bypassable. Allowlist the Host on EVERY
 		// route before anything else is served.
 		{
-			const port = running?.port ?? opts.getPort();
-			const host = String(req.headers.host ?? "");
-			if (host !== `${HOST}:${port}` && host !== `localhost:${port}`) {
+			// In reuse mode `running` is null: the Host port is the reused URL's port.
+			const port =
+				running?.port ??
+				(reusedUrl !== null ? Number(new URL(reusedUrl).port) : opts.getPort());
+			if (!isAllowedHost(req.headers.host, port)) {
 				return send(res, 403, { error: "forbidden host" });
 			}
 		}
@@ -453,32 +492,51 @@ export function createDashboard(opts: DashboardOptions): DashboardHandle {
 	async function start(): Promise<string | null> {
 		try {
 			if (running) return running.url;
-			const base = opts.getPort();
-			if (!Number.isInteger(base) || base < 1 || base > 65535) return null;
-			const myBuild = buildFingerprint();
-			for (let port = base; port < base + PORT_SCAN && port <= 65535; port += 1) {
+			if (starting) return starting;
+			const gen = generation;
+			let promise!: Promise<string | null>;
+			promise = (async (): Promise<string | null> => {
 				try {
-					const other = await probeHealth(port);
-					if (other && other.app === APP_ID && other.build === myBuild) {
-						// Another session already serves this exact build: reuse it,
-						// never start a second one (never mix versions either).
-						reusedUrl = `http://${HOST}:${port}/`;
-						return reusedUrl;
+					const base = opts.getPort();
+					if (!Number.isInteger(base) || base < 1 || base > 65535) return null;
+					const myBuild = buildFingerprint();
+					for (let port = base; port < base + PORT_SCAN && port <= 65535; port += 1) {
+						try {
+							const other = await probeHealth(port);
+							if (gen !== generation) return null; // stop() during the probe
+							if (other && other.app === APP_ID && other.build === myBuild) {
+								// Another session already serves this exact build: reuse it,
+								// never start a second one (never mix versions either).
+								reusedUrl = `http://${HOST}:${port}/`;
+								return reusedUrl;
+							}
+							const server = http.createServer((req, res) => {
+								void handle(req, res);
+							});
+							const ok = await listenLoopback(server, port);
+							if (gen !== generation) {
+								// stop() landed while listen() was binding: close it now.
+								closeServer(server);
+								return null;
+							}
+							if (ok) {
+								server.unref(); // never keep the pi process alive just for the dashboard
+								running = { server, url: `http://${HOST}:${port}/`, port };
+								return running.url;
+							}
+						} catch {
+							// Port busy or probe failed: scan the next one.
+						}
 					}
-					const server = http.createServer((req, res) => {
-						void handle(req, res);
-					});
-					const ok = await listenLoopback(server, port);
-					if (ok) {
-						server.unref(); // never keep the pi process alive just for the dashboard
-						running = { server, url: `http://${HOST}:${port}/`, port };
-						return running.url;
-					}
+					return null;
 				} catch {
-					// Port busy or probe failed: scan the next one.
+					return null;
+				} finally {
+					if (starting === promise) starting = null;
 				}
-			}
-			return null;
+			})();
+			starting = promise;
+			return await promise;
 		} catch {
 			return null; // start() NEVER throws
 		}
@@ -488,39 +546,21 @@ export function createDashboard(opts: DashboardOptions): DashboardHandle {
 		return running ? running.url : reusedUrl;
 	}
 
+	function owned(): boolean {
+		return running !== null;
+	}
+
 	function stop(): void {
+		generation += 1; // abort any in-flight start (it closes its own socket)
+		starting = null;
 		const current = running;
 		running = null;
 		reusedUrl = null;
 		if (!current) return; // idempotent
-		try {
-			current.server.close();
-		} catch {
-			/* already closed */
-		}
-		try {
-			current.server.closeAllConnections();
-		} catch {
-			/* older node: close() alone is enough */
-		}
+		closeServer(current.server);
 	}
 
-	async function viewerActive(): Promise<boolean> {
-		try {
-			if (running) return Date.now() - lastSeen < VIEWER_WINDOW_MS;
-			if (reusedUrl) {
-				// We reuse another session's server: ask IT whether a tab polled recently.
-				const port = Number(new URL(reusedUrl).port);
-				const health = await probeHealth(port);
-				return health != null && health.app === APP_ID && Date.now() - health.lastSeen < VIEWER_WINDOW_MS;
-			}
-			return false;
-		} catch {
-			return false;
-		}
-	}
-
-	return { start, url, stop, viewerActive };
+	return { start, url, stop, owned };
 }
 
 /**

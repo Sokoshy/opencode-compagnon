@@ -48,6 +48,7 @@ import {
   readShakyConcepts,
   shakyConceptsLine,
 } from "../src/restore.ts";
+import { hasPendingDecision } from "../src/state.ts";
 import {
   DECK_VERSION,
   addItems,
@@ -306,6 +307,24 @@ test("flushCapture: approval stamps the newest LIVE lesson only", (t) => {
   assert.equal(byId.get("lesson_done")?.stepApprovedAt, undefined, "a finished lesson is not live");
 });
 
+test("flushCapture: approval only stamps the live lesson of the given project", (t) => {
+  const dir = tempDeck(t);
+  saveDeck(
+    deckFixture([
+      lessonFixture("lesson_a", { project: "alpha", updatedAt: 10 }),
+      lessonFixture("lesson_b", { project: "beta", updatedAt: 20 }),
+    ]),
+    dir,
+  );
+  const now = 123456789;
+  const result = flushCapture(dir, captureInput({ validated: true, project: "alpha", now }));
+  assert.deepEqual(result, { recorded: 0, quizSeen: [], lessonTouched: "lesson_a" });
+  const deck = rawDeck(dir) as { lessons: Record<string, unknown>[] };
+  const byId = new Map(deck.lessons.map((lesson) => [lesson.id, lesson]));
+  assert.equal(byId.get("lesson_a")?.stepApprovedAt, now);
+  assert.equal(byId.get("lesson_b")?.stepApprovedAt, undefined, "another project's lesson is untouched");
+});
+
 test("flushCapture: no validation, no stepApprovedAt", (t) => {
   const dir = tempDeck(t);
   saveDeck(deckFixture([lessonFixture("lesson_a")]), dir);
@@ -372,14 +391,14 @@ test("flushCapture: a failed save returns the zeroed result, never throws", (t) 
     blocked,
     captureInput({ mutations: [{ tool: "write", path: "src/a.ts", ok: true }], validated: true }),
   );
-  assert.deepEqual(result, { recorded: 0, quizSeen: [], lessonTouched: null });
+  assert.deepEqual(result, { recorded: 0, quizSeen: [], lessonTouched: null, ok: false });
   assert.equal(fs.readFileSync(blocked, "utf8"), "a file where the deck directory should be\n");
 });
 
 test("flushCapture: a broken input object is a no-op, not a throw", (t) => {
   const dir = tempDeck(t);
   const broken = null as unknown as CaptureInput;
-  assert.deepEqual(flushCapture(dir, broken), { recorded: 0, quizSeen: [], lessonTouched: null });
+  assert.deepEqual(flushCapture(dir, broken), { recorded: 0, quizSeen: [], lessonTouched: null, ok: false });
   assert.equal(fs.existsSync(deckFilePath(dir)), false, "nothing was written");
 });
 
@@ -583,4 +602,25 @@ test("audit F3: archive nommée « ## Build log archive » intacte", () => {
 	const out = mergeBuildLog(text, "new line", 30);
 	assert.ok(out.includes("## Build log archive"), "archive conservée");
 	assert.ok(out.includes("Old mechanical lines."), "contenu de l'archive conservé");
+});
+
+test("audit F3: les sections après « ## Build log » restent intactes", (t) => {
+	const dir = tempDeck(t);
+	const progress = path.join(dir, "progress.md");
+	const text =
+		"# Progress\n\n## Build log\n\n- 2026-01-01 first\n\n## Pending decision\n\nUse SQLite, awaiting Implement.\n\n## Notes\n\nLearner prose.\n";
+	fs.writeFileSync(progress, text, "utf8");
+
+	let merged = text;
+	for (let i = 0; i < 5; i += 1) merged = mergeBuildLog(merged, `2026-01-02 line ${i}`, 30);
+	fs.writeFileSync(progress, merged, "utf8");
+
+	assert.ok(merged.includes("## Pending decision"), "le titre suivant survit");
+	assert.ok(merged.includes("Use SQLite, awaiting Implement."), "la prose suivante survit");
+	assert.ok(merged.includes("## Notes"), "les sections suivantes survivent");
+	assert.ok(merged.includes("Learner prose."), "la prose de fin survit");
+	assert.equal(hasPendingDecision(progress), true, "hasPendingDecision reste vrai");
+	const bullets = merged.split("\n").filter((line) => line.startsWith("- "));
+	assert.equal(bullets.length, 6, "les puces de la seule section Build log tournent");
+	assert.ok(bullets[0]?.includes("first"), "l'entrée capée la plus ancienne reste dans la section");
 });

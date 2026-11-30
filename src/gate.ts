@@ -32,7 +32,9 @@
  *   fichiers) même si la liste de la spec ne le nomme pas explicitement.
  * - Exemption bash : un bash mutant n'est exempté que si TOUTES les cibles
  *   d'écriture détectées (redirections, args fichiers de `tee`, destination de
- *   `cp`/`mv`/`ln`/`install`/`rsync`) sont exemptes — best effort, faux positifs
+ *   `cp`/`mv`/`ln`/`install`/`rsync`) sont exemptes ET qu'un mutant a une cible
+ *   issue de la COMMANDE ; une redirection seule n'est blanchie que pour un
+ *   lecteur sûr (`echo`, `printf`, `cat`…) — best effort, faux positifs
  *   assumés (prix du verrou, doc/05).
  * - `codemode` passe toujours (spec) : le gate n'est PAS une frontière absolue
  *   contre le harnais lui-même (doc/05 §« Ce que le gate n'est pas »).
@@ -40,8 +42,8 @@
  *   `.compagnon/**` (exemption élargie = zone de confiance élargie = refusé).
  * - Carve-out : `.gitignore` (à la racine d'une zone) et `.git/**` ne sont JAMAIS
  *   exemptés, même dans le package lui-même (spec explicite).
- * - `source`/`.` ne sont pas flagués mutants : pi prépend `source ~/.profile` à
- *   chaque commande bash, donc les interdire bloquerait tout.
+ * - `source`/`.` exécutent un script arbitraire → mutants (aucune cible : un
+ *   script exempté ne blanchit pas son exécution).
  *
  * - Hard link (audit p1d B1–B3) : un fichier de zone avec `nlink > 1` (statSync) est
  *   NON exempté, et `ln` sans `-s` exige source ET cible dans une zone sûre.
@@ -53,8 +55,9 @@
  * - `ssh`/`scp`/`mosh` et apt/dnf/yum/pacman/uv/poetry/pipx → mutants (conservateur,
  *   FP assumés) ; tar/unzip/7z/cpio, compresseurs (-d), compilateurs (-o), commande
  *   inconnue avec `-o`/`--output` → mutants.
- * - `pkgDir` vide → aucune zone package (jamais tout le cwd, D9) ; `decide()` ne throw
- *   jamais (try/catch interne → fail-open) et borne budget/shipUntil (D10).
+ * - `pkgDir` n'est JAMAIS exempté (le plugin ne doit pas auto-modifier son propre
+ *   gate) ; `decide()` ne throw jamais (try/catch interne → fail-open) et borne
+ *   budget/shipUntil (D10).
  * - Signaux de process (`kill`…) hors scope : le gate couvre les mutations de
  *   fichiers/état disque.
  *
@@ -98,7 +101,7 @@
  * │ 21. bash `mv a .compagnon/b`                   → ALLOW (dest exemptée,   │
  * │     best effort) ; `cp .compagnon/a /etc/x`    → DENY (dest non exempt)  │
  * │ 22. write ~/.compagnon/config.json           → ALLOW ; write dans      │
- * │     pkgDir → ALLOW ; write <pkgDir>/.gitignore → DENY (carve-out)       │
+ * │     pkgDir → DENY (jamais exempté) ; write <pkgDir>/.gitignore → DENY  │
  * │ 23. entrée malformée (path non-string, command non-string, state cassé) │
  * │     → jamais de throw : fail-open (allow) ou deny explicite             │
  * │ 24. bash `timeout 5 rm -rf /tmp/x` / `busybox rm x` / `doas rm x` /      │
@@ -124,6 +127,7 @@
  * │ 34. bash `ln /etc/passwd .compagnon/h` → DENY (source ln hors zone) ;    │
  * │      write .compagnon/h (nlink=2) → DENY (B1–B3)                         │
  * │ 35. decide(ctx=null) pkgDir vide → aucune zone package → DENY (D9) ;     │
+ * │     pkgDir non vide → TOUJOURS DENY (plus de zone package) ;           │
  * │      state Proxy hostile → jamais de throw (E3)                          │
  * │ 36. budget=Infinity/NaN → 0 → DENY ; ship > 24 h → clampé 24 h ;         │
  * │      shipUntil non fini → null (D10)                                     │
@@ -256,11 +260,12 @@ function candidateRoots(cwd: string): string[] {
 
 /**
  * Exemption de chemin (toujours, même sans approbation) :
- * `.compagnon/**` (sous cwd ou un parent jusqu'à la racine git), `~/.compagnon/**`,
- * `<pkgDir>/**` (si pkgDir non vide). Résout le chemin (path.resolve tue les `..`),
- * étend `~`, refuse le contournement par symlink (lstat sur toute la chaîne
- * zone→cible), par hard link (statSync : nlink > 1 → inode partagé hors zone), et
- * carve-out `.gitignore`/`.git` (jamais exemptés, même dans le package).
+ * `.compagnon/**` (sous cwd ou un parent jusqu'à la racine git) et `~/.compagnon/**`.
+ * Résout le chemin (path.resolve tue les `..`), étend `~`, refuse le contournement
+ * par symlink (lstat sur toute la chaîne zone→cible), par hard link (statSync :
+ * nlink > 1 → inode partagé hors zone), et carve-out `.gitignore`/`.git` (jamais
+ * exemptés, même dans le package). `pkgDir` n'est jamais exempté (le gate ne doit
+ * pas pouvoir modifier son propre code) ; le paramètre reste pour l'API.
  */
 export function isPathExempt(p: string, cwd: string, pkgDir: string): boolean {
   try {
@@ -270,8 +275,7 @@ export function isPathExempt(p: string, cwd: string, pkgDir: string): boolean {
     abs = path.resolve(cwd, abs); // absolu + normalisé ; `..` neutralisé ici
     const zones: string[] = candidateRoots(cwd).map((d) => path.join(d, ".compagnon"));
     zones.push(path.join(os.homedir(), ".compagnon"));
-    // pkgDir vide/falsy → AUCUNE zone package (D9 : jamais tout le cwd exempté)
-    if (typeof pkgDir === "string" && pkgDir.trim() !== "") zones.push(path.resolve(pkgDir));
+    void pkgDir; // jamais une zone d'exemption
     for (const zone of zones) {
       if (!isWithin(abs, zone)) continue;
       const rel = path.relative(zone, abs);
@@ -309,8 +313,26 @@ export interface BashAnalysis {
    * exempt ne peut pas blanchir un `rm` d'un autre segment, ni un mot mutant.
    */
   mutatingSegments: string[][];
+  /** Provenance de chaque entrée de `mutatingSegments` (index parallèles). */
+  mutatingSegmentInfo: SegmentInfo[];
   /** interne : marque du segment en cours (remise à zéro à chaque flush) */
   segmentMutating: boolean;
+  /** interne : le segment en cours est mutant à cause de la COMMANDE (pas du redirect) */
+  segmentFromCommand: boolean;
+  /** interne : nombre de cibles fournies par la commande (pas par une redirection) */
+  segmentCmdTargets: number;
+  /** interne : mot de commande du segment en cours (basename normalisé) */
+  segmentCmdName: string;
+}
+
+/** Provenance d'un segment mutant : une redirection exempte ne blanchit pas un mot mutant. */
+export interface SegmentInfo {
+  /** mutation due à la commande elle-même (rm, make, python -c, fonction…) */
+  fromCommand: boolean;
+  /** cibles issues de la commande (destinations, opérandes…) */
+  cmdTargets: number;
+  /** commande du segment ("" pour un segment de redirection seule) */
+  cmd: string;
 }
 
 const SIMPLE_MUTATING: ReadonlySet<string> = new Set([
@@ -326,6 +348,16 @@ const FILE_ARG_CMDS: ReadonlySet<string> = new Set([
 
 /** chmod et amis : premier opérande = mode/owner, le reste = chemins (F1). */
 const MODE_ARG_CMDS: ReadonlySet<string> = new Set(["chmod", "chown", "chgrp", "setfacl"]);
+
+/** Options qui prennent une valeur : cette valeur n'est PAS un chemin opéré. */
+const FILE_ARG_OPTS_WITH_VALUE: Readonly<Record<string, ReadonlySet<string>>> = {
+  truncate: new Set(["-s", "--size", "-r", "--reference"]),
+  touch: new Set(["-d", "--date", "-r", "--reference", "-t"]),
+  mkdir: new Set(["-m", "--mode"]),
+  mkfifo: new Set(["-m", "--mode"]),
+  mknod: new Set(["-m", "--mode"]),
+  shred: new Set(["-n", "--iterations", "-s", "--size", "--random-source"]),
+};
 
 const PREFIX_WRAPPERS: ReadonlySet<string> = new Set([
   "sudo", "command", "exec", "env", "nice", "nohup", "stdbuf", "time", "ionice",
@@ -360,6 +392,17 @@ const SAFE_HEREDOC_READERS: ReadonlySet<string> = new Set([
   "fold", "expand", "unexpand", "comm", "join", "paste", "diff",
 ]);
 
+/**
+ * Lecteurs/écrivains stdout sûrs : seuls eux peuvent blanchir une redirection
+ * vers une cible exempte quand rien d'autre que la redirection n'est mutant.
+ * (`sed -i/-f/w` est marqué avant d'arriver ici.)
+ */
+const SAFE_REDIRECT_CMDS: ReadonlySet<string> = new Set([
+  ...SAFE_HEREDOC_READERS,
+  "echo", "printf", "ls", "pwd", "date", "true", "false", ":", "test", "[",
+  "diff", "cmp", "stat", "du", "df", "basename", "dirname", "realpath", "readlink",
+]);
+
 const NPM_LIKE: ReadonlySet<string> = new Set(["npm", "pnpm", "yarn"]); // bun traité à part (-e)
 const NPM_MUTATING: ReadonlySet<string> = new Set([
   "install", "i", "add", "remove", "rm", "un", "uninstall", "unlink", "update", "up",
@@ -367,8 +410,14 @@ const NPM_MUTATING: ReadonlySet<string> = new Set([
   "create", "version", "audit", "exec",
 ]);
 
+/** Sous-commandes bun connues : tout autre opérande est un script exécuté. */
+const BUN_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  ...NPM_MUTATING, "test", "run", "x", "repl", "pm", "build", "outdated", "patch",
+  "upgrade", "info", "why", "help", "uninstall",
+]);
+
 const GIT_GLOBAL_OPTS_WITH_VALUE: ReadonlySet<string> = new Set([
-  "-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path",
+  "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path",
 ]);
 
 const GIT_READONLY: ReadonlySet<string> = new Set([
@@ -412,14 +461,88 @@ function firstNonOption(args: string[]): string | undefined {
   return undefined;
 }
 
-function lastNonOption(args: string[]): string | undefined {
-  for (let i = args.length - 1; i >= 0; i--) if (!args[i].startsWith("-")) return args[i];
-  return undefined;
+/** Opérandes non-option (les valeurs des options à valeur sont sautées). */
+function nonOptionOperands(args: string[], withValue?: ReadonlySet<string>): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--") {
+      for (let k = i + 1; k < args.length; k++) out.push(args[k]);
+      break;
+    }
+    if (a.length > 1 && a.startsWith("-") && a !== "-") {
+      if (withValue?.has(a)) i++; // la valeur n'est pas un opérande
+      continue;
+    }
+    out.push(a);
+  }
+  return out;
 }
 
-/** Cible de redirection qui n'écrit aucun fichier. */
-function isDiscardTarget(t: string): boolean {
-  return t === "" ? false : t.startsWith("&") || t === "/dev/null" || t === "-" || t === "/dev/tty";
+/**
+ * Option courte `flag` dans un cluster (`-ec`, `-c'code'`) : renvoie le reste
+ * attaché après la lettre et l'argument suivant. `--` coupe l'analyse.
+ */
+function findShortOpt(args: string[], flag: string): { attached: string; next: string } | null {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--") return null;
+    if (a.length < 2 || a[0] !== "-" || a[1] === "-") continue;
+    const pos = a.indexOf(flag, 1);
+    if (pos < 0) continue;
+    return { attached: a.slice(pos + 1), next: args[i + 1] ?? "" };
+  }
+  return null;
+}
+
+/** `-t DIR` / `--target-directory[=]DIR` : destination séparée des opérandes. */
+function splitTargetDirs(args: string[]): { dirs: string[]; operands: string[] } {
+  const dirs: string[] = [];
+  const operands: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--") {
+      for (let k = i + 1; k < args.length; k++) operands.push(args[k]);
+      break;
+    }
+    if (a === "-t" || a === "--target-directory") {
+      if (i + 1 < args.length) dirs.push(args[++i]);
+      continue;
+    }
+    if (a.startsWith("--target-directory=")) {
+      dirs.push(a.slice("--target-directory=".length));
+      continue;
+    }
+    if (a.startsWith("-t") && a.length > 2 && !a.startsWith("--")) {
+      dirs.push(a.slice(2));
+      continue;
+    }
+    if (a.length > 1 && a.startsWith("-") && a !== "-") continue;
+    operands.push(a);
+  }
+  return { dirs, operands };
+}
+
+/** Cibles device qui n'écrivent aucun fichier (pas "-" : `sort -o -` crée `./-`). */
+function isDeviceDiscard(t: string): boolean {
+  return t === "/dev/null" || t === "/dev/tty" || t === "/dev/stdout" ||
+    t === "/dev/fd/1" || t === "/dev/fd/2";
+}
+
+/** Sortie qui n'écrit aucun fichier (options `-o`/`-O` des fetchers : `-` = stdout). */
+function isDiscardOutput(t: string): boolean {
+  return t === "-" || isDeviceDiscard(t);
+}
+
+/**
+ * Cible de redirection qui n'écrit aucun fichier, selon l'opérateur :
+ * `>&N` duplique un fd et `>&-` le ferme, mais `>-` crée un fichier `-` et
+ * `>&'&x'` crée un fichier `&x`.
+ */
+function isRedirectDiscard(op: string, t: string): boolean {
+  if (t === "/dev/null" || t === "/dev/tty" || t === "/dev/stdout" ||
+      t === "/dev/fd/1" || t === "/dev/fd/2") return true;
+  return (op === ">&" || op === ">>&") && (t === "-" || /^\d+$/.test(t));
 }
 
 function truncate(s: string, max: number): string {
@@ -427,10 +550,18 @@ function truncate(s: string, max: number): string {
   return one.length > max ? one.slice(0, max) + "…" : one;
 }
 
-function mark(scan: BashAnalysis, detail: string): void {
+/** Marque le segment mutant ; `fromCommand` = la mutation vient de la commande, pas d'un redirect. */
+function mark(scan: BashAnalysis, detail: string, fromCommand = true): void {
   scan.mutating = true;
   scan.segmentMutating = true;
+  if (fromCommand) scan.segmentFromCommand = true;
   if (!scan.detail) scan.detail = detail;
+}
+
+/** Cible fournie par la commande elle-même (et non par une redirection). */
+function pushCmdTarget(scan: BashAnalysis, t: string): void {
+  scan.targets.push(t);
+  scan.segmentCmdTargets += 1;
 }
 
 // --- scanner bas niveau -----------------------------------------------------
@@ -471,9 +602,40 @@ function findMatchingParen(cmd: string, open: number): number {
 }
 
 /**
- * Lit un « mot » bash à partir de i (quotes, échappements, $(), backticks gérés ;
- * les substitutions sont analysées récursivement via scanCommand). Retourne le
- * texte déquoté et l'index de fin.
+ * Scanne uniquement les substitutions de commande d'un texte (ex. contenu
+ * arithmétique `$((…))` ou `((…))`, où `>`/`<` ne sont pas des redirections).
+ */
+function scanSubstitutions(s: string, scan: BashAnalysis, depth: number): void {
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === "\\") { i += 2; continue; }
+    if (s[i] === "`") {
+      const e = findBacktick(s, i + 1);
+      if (e < 0) return;
+      scanCommand(s.slice(i + 1, e), scan, depth + 1);
+      i = e + 1; continue;
+    }
+    if (s[i] === "$" && s[i + 1] === "(" && s[i + 2] === "(") {
+      const e = findMatchingParen(s, i + 1);
+      if (e < 0) return;
+      scanSubstitutions(s.slice(i + 3, e - 1), scan, depth + 1);
+      i = e + 1; continue;
+    }
+    if (s[i] === "$" && s[i + 1] === "(") {
+      const e = findMatchingParen(s, i + 1);
+      if (e < 0) return;
+      scanCommand(s.slice(i + 2, e), scan, depth + 1);
+      i = e + 1; continue;
+    }
+    i++;
+  }
+}
+
+/**
+ * Lit un « mot » bash à partir de i (quotes, échappements, $(), `$((…))`,
+ * backticks gérés ; les substitutions sont analysées récursivement via
+ * scanCommand). `$` dans le texte signale un mot non résolu. Retourne le texte
+ * déquoté et l'index de fin.
  */
 function readToken(cmd: string, i: number, scan: BashAnalysis, depth: number): { text: string; end: number } {
   let w = "";
@@ -497,13 +659,19 @@ function readToken(cmd: string, i: number, scan: BashAnalysis, depth: number): {
         if (d === "`" ) {
           const e = findBacktick(cmd, j + 1);
           if (e < 0) { w += cmd.slice(j + 1); j = cmd.length; }
-          else { scanCommand(cmd.slice(j + 1, e), scan, depth + 1); w += "x"; j = e + 1; }
+          else { scanCommand(cmd.slice(j + 1, e), scan, depth + 1); w += "$"; j = e + 1; }
+          continue;
+        }
+        if (d === "$" && cmd[j + 1] === "(" && cmd[j + 2] === "(") {
+          const e = findMatchingParen(cmd, j + 1);
+          if (e < 0) { w += cmd.slice(j); j = cmd.length; }
+          else { scanSubstitutions(cmd.slice(j + 3, e - 1), scan, depth + 1); w += "x"; j = e + 1; }
           continue;
         }
         if (d === "$" && cmd[j + 1] === "(") {
           const e = findMatchingParen(cmd, j + 1);
           if (e < 0) { w += cmd.slice(j); j = cmd.length; }
-          else { scanCommand(cmd.slice(j + 2, e), scan, depth + 1); w += "x"; j = e + 1; }
+          else { scanCommand(cmd.slice(j + 2, e), scan, depth + 1); w += "$"; j = e + 1; }
           continue;
         }
         w += d; j++;
@@ -535,16 +703,22 @@ function readToken(cmd: string, i: number, scan: BashAnalysis, depth: number): {
       k = j; continue;
     }
     if (c === "$" && cmd[k + 1] === '"') { k++; continue; } // $"…" = double quote
+    if (c === "$" && cmd[k + 1] === "(" && cmd[k + 2] === "(") {
+      const e = findMatchingParen(cmd, k + 1);
+      if (e < 0) { w += cmd.slice(k); k = cmd.length; }
+      else { scanSubstitutions(cmd.slice(k + 3, e - 1), scan, depth + 1); w += "x"; k = e + 1; }
+      continue;
+    }
     if (c === "$" && cmd[k + 1] === "(") {
       const e = findMatchingParen(cmd, k + 1);
       if (e < 0) { w += cmd.slice(k); k = cmd.length; }
-      else { scanCommand(cmd.slice(k + 2, e), scan, depth + 1); w += "x"; k = e + 1; }
+      else { scanCommand(cmd.slice(k + 2, e), scan, depth + 1); w += "$"; k = e + 1; }
       continue;
     }
     if (c === "`") {
       const e = findBacktick(cmd, k + 1);
       if (e < 0) { w += cmd.slice(k + 1); k = cmd.length; }
-      else { scanCommand(cmd.slice(k + 1, e), scan, depth + 1); w += "x"; k = e + 1; }
+      else { scanCommand(cmd.slice(k + 1, e), scan, depth + 1); w += "$"; k = e + 1; }
       continue;
     }
     w += c; k++;
@@ -553,14 +727,14 @@ function readToken(cmd: string, i: number, scan: BashAnalysis, depth: number): {
 }
 
 /** Saute un mot (cible de redirection/herestring), index de fin. */
-function skipWord(cmd: string, i: number): number {
-  return readToken(cmd, i, { mutating: false, targets: [], detail: "" } as unknown as BashAnalysis, 0).end;
+function skipWord(cmd: string, i: number, scan: BashAnalysis): number {
+  return readToken(cmd, i, scan, 0).end;
 }
 
 /**
  * Lit une redirection à partir de i (`>` ou `&>`). Une redirection d'écriture
- * (contient `>` et n'est pas un simple fd-dup `>&n`) rend la commande mutante et
- * enregistre sa cible (sauf cible discard : `&n`, /dev/null, `-`).
+ * rend la commande mutante (provenance « redirection ») et enregistre sa cible,
+ * sauf fd-dup/fermeture (`>&N`, `>&-`), /dev/null et /dev/tty.
  */
 function readRedirect(cmd: string, i: number, scan: BashAnalysis): number {
   let j = i;
@@ -568,16 +742,11 @@ function readRedirect(cmd: string, i: number, scan: BashAnalysis): number {
   const op = cmd.slice(i, j);
   while (j < cmd.length && (cmd[j] === " " || cmd[j] === "\t")) j++;
   const t = readToken(cmd, j, scan, 0);
-  // `2>&1` : pas d'écriture fichier. MAIS en bash `>& mot` ne duplique le fd
-  // que si `mot` est un NUMÉRO ; sinon c'est une redirection de fichier
-  // (`>& /etc/x` ≡ `> /etc/x`). Un target non numérique est donc une écriture
-  // (audit externe F1 — contournement vérifié du gate en conditions réelles).
-  const isFdDup = (op === ">&" || op === ">>&") && /^\d+$/.test(t.text);
-  if (op.includes(">") && !isFdDup) {
-    if (!isDiscardTarget(t.text)) {
-      mark(scan, `redirection ${op} ${truncate(t.text, 60)}`);
-      scan.targets.push(t.text);
-    }
+  // `>& mot` ne duplique le fd que si `mot` est un NUMÉRO (ou `-` = fermeture) ;
+  // sinon c'est une redirection de fichier (`>& /etc/x` ≡ `> /etc/x`).
+  if (op.includes(">") && !isRedirectDiscard(op, t.text)) {
+    mark(scan, `redirection ${op} ${truncate(t.text, 60)}`, false);
+    scan.targets.push(t.text);
   }
   return t.end;
 }
@@ -622,12 +791,20 @@ function analyzeSegment(words: string[], inPipeline: boolean, scan: BashAnalysis
   let cmd = path.posix.basename(w[0]).toLowerCase();
   if (cmd.length > 1 && cmd[0] === "g" && KNOWN_CMDS.has(cmd.slice(1))) cmd = cmd.slice(1);
   const args = w.slice(1);
+  scan.segmentCmdName = cmd;
 
   // Audit release F2: unresolved variable indirection (`CMD=rm; $CMD -rf x`)
   // hides the command word. Fail closed: a command word containing an
-  // expansion is treated as mutating — we cannot know what it resolves to.
+  // expansion (variable ou substitution de commande) is treated as mutating.
   if (cmd.includes("$")) {
     mark(scan, `unresolved command word (F2)`);
+    return;
+  }
+
+  // `source`/`.` exécutent un script arbitraire : aucune cible (un script
+  // exempté ne doit pas blanchir son exécution).
+  if (cmd === "source" || cmd === ".") {
+    mark(scan, `${cmd} (exécute un script)`);
     return;
   }
 
@@ -636,50 +813,114 @@ function analyzeSegment(words: string[], inPipeline: boolean, scan: BashAnalysis
     return;
   }
   if (SIMPLE_MUTATING.has(cmd)) {
+    if (FILE_ARG_CMDS.has(cmd)) {
+      // Les valeurs d'options (-s 0, -d tomorrow, -m 700…) ne sont pas des chemins.
+      const operands = nonOptionOperands(args, FILE_ARG_OPTS_WITH_VALUE[cmd]);
+      if (operands.length === 0) return; // rien à opérer : la commande échoue d'elle-même
+      mark(scan, cmd);
+      for (const a of operands) pushCmdTarget(scan, a);
+      return;
+    }
+    if (MODE_ARG_CMDS.has(cmd)) {
+      const operands = nonOptionOperands(args).slice(1); // 1er opérande = mode/owner
+      if (operands.length === 0) return;
+      mark(scan, cmd);
+      for (const a of operands) pushCmdTarget(scan, a);
+      return;
+    }
     mark(scan, cmd);
     // best effort : cibles d'écriture pour l'exemption de chemins
     if (cmd === "tee") {
-      for (const a of args) if (!a.startsWith("-")) scan.targets.push(a);
+      for (const a of nonOptionOperands(args)) pushCmdTarget(scan, a);
     } else if (cmd === "ln") {
       // hard link : sans -s, la SOURCE compte aussi (ln hors-zone → zone = B1)
-      const nonOpts = args.filter((a) => !a.startsWith("-"));
+      const { dirs, operands } = splitTargetDirs(args);
       const sym = args.includes("--symbolic") ||
         args.some((a) => a.startsWith("-") && !a.startsWith("--") && a.slice(1).includes("s"));
-      if (sym) { if (nonOpts.length > 0) scan.targets.push(nonOpts[nonOpts.length - 1]); }
-      else for (const a of nonOpts) scan.targets.push(a);
+      if (sym) {
+        if (dirs.length > 0) for (const d of dirs) pushCmdTarget(scan, d);
+        else if (operands.length > 0) pushCmdTarget(scan, operands[operands.length - 1]);
+      } else {
+        for (const a of operands) pushCmdTarget(scan, a);
+        for (const d of dirs) pushCmdTarget(scan, d);
+      }
     } else if (cmd === "cp" && (args.includes("--link") ||
         args.some((a) => a.startsWith("-") && !a.startsWith("--") && a.slice(1).includes("l")))) {
-      for (const a of args) if (!a.startsWith("-")) scan.targets.push(a); // cp -l = hard link
+      const { dirs, operands } = splitTargetDirs(args);
+      for (const a of operands) pushCmdTarget(scan, a); // cp -l = hard link
+      for (const d of dirs) pushCmdTarget(scan, d);
     } else if (cmd === "install") {
       // multi-cibles (A26/A27) : avec -d tous les args sont créés ; sinon tous sauf la source
-      const nonOpts = args.filter((a) => !a.startsWith("-"));
+      const { dirs, operands } = splitTargetDirs(args);
       const isD = args.includes("-d") || args.includes("--directory") ||
         args.some((a) => a.startsWith("-") && !a.startsWith("--") && a.slice(1).includes("d"));
-      for (const t of isD ? nonOpts : nonOpts.slice(1)) scan.targets.push(t);
+      if (dirs.length > 0) {
+        for (const a of operands) pushCmdTarget(scan, a);
+        for (const d of dirs) pushCmdTarget(scan, d);
+      } else {
+        for (const t of isD ? operands : operands.slice(1)) pushCmdTarget(scan, t);
+      }
     } else if (cmd === "cp" || cmd === "mv" || cmd === "rsync") {
       // Audit n°3 F1 : les SOURCES comptent — `mv /tmp/x .compagnon/y` détruit
       // un chemin hors zone même si la destination est exempte.
-      const nonOpts = args.filter((a) => !a.startsWith("-"));
-      for (const src of nonOpts.slice(0, -1)) scan.targets.push(src);
-      const last = lastNonOption(args);
-      if (last) scan.targets.push(last);
-    } else if (FILE_ARG_CMDS.has(cmd)) {
-      // F1 : les chemins opérés (rm/mkdir/touch/…) sont des cibles à part
-      // entière — `rm .compagnon/old.md` est exempté, `rm /tmp/x` ne l'est pas.
-      for (const a of args) if (!a.startsWith("-")) scan.targets.push(a);
-    } else if (MODE_ARG_CMDS.has(cmd)) {
-      // chmod/chown/… : le premier opérande non-flag est un mode/owner,
-      // le reste sont des chemins.
-      const nonOpts = args.filter((a) => !a.startsWith("-"));
-      for (const a of nonOpts.slice(1)) scan.targets.push(a);
+      const { dirs, operands } = splitTargetDirs(args);
+      if (dirs.length > 0) {
+        for (const a of operands) pushCmdTarget(scan, a); // -t : tous des sources
+        for (const d of dirs) pushCmdTarget(scan, d);
+      } else {
+        for (const src of operands.slice(0, -1)) pushCmdTarget(scan, src);
+        if (operands.length > 0) pushCmdTarget(scan, operands[operands.length - 1]);
+      }
     }
     return;
   }
   if (cmd === "git") { analyzeGit(args, scan); return; }
   if (cmd === "sed") {
-    for (const a of args) {
-      if (a.startsWith("--")) { if (/^--in-place/.test(a)) mark(scan, "sed --in-place"); }
-      else if (a.startsWith("-") && a.length > 1 && /i/.test(a.slice(1))) { mark(scan, "sed -i"); break; }
+    const scripts: string[] = [];
+    const operands: string[] = [];
+    let sawF = false;
+    let sawI = false;
+    for (let k = 0; k < args.length; k++) {
+      const a = args[k];
+      if (a === "--") {
+        for (let j = k + 1; j < args.length; j++) operands.push(args[j]);
+        break;
+      }
+      if (a.startsWith("--")) {
+        if (/^--in-place/.test(a)) sawI = true;
+        else if (a === "--file") { sawF = true; k++; }
+        else if (a.startsWith("--file=")) sawF = true;
+        else if (a === "--expression") { if (args[k + 1] !== undefined) scripts.push(args[++k]); }
+        else if (a.startsWith("--expression=")) scripts.push(a.slice("--expression=".length));
+        continue;
+      }
+      if (a.length > 1 && a[0] === "-") {
+        const rest = a.slice(1);
+        for (let j = 0; j < rest.length; j++) {
+          const ch = rest[j];
+          if (ch === "i") { sawI = true; break; } // -i[SUFFIX] : le reste est un suffixe
+          if (ch === "f") { // -fFILE / -f FILE : le script n'est pas analysable
+            sawF = true;
+            if (j === rest.length - 1 && args[k + 1] !== undefined) k++;
+            break;
+          }
+          if (ch === "e") { // -eSCRIPT / -e SCRIPT
+            const val = rest.slice(j + 1);
+            if (val) scripts.push(val);
+            else if (args[k + 1] !== undefined) scripts.push(args[++k]);
+            break;
+          }
+        }
+        continue;
+      }
+      operands.push(a);
+    }
+    if (sawI) mark(scan, "sed -i");
+    if (sawF) mark(scan, "sed -f (script fichier/stdin)");
+    const checked = scripts.length > 0 ? scripts : operands.slice(0, 1);
+    // w/W/e must be a sed command/flag, not any letter inside a regex.
+    if (checked.some((s) => /(?:^|[;{}\n/])[wWe](?=\s|$|\/)/.test(s))) {
+      mark(scan, "sed w/W/e (écrit/exécute)");
     }
     return;
   }
@@ -688,10 +929,11 @@ function analyzeSegment(words: string[], inPipeline: boolean, scan: BashAnalysis
     return;
   }
   if (cmd === "xargs") {
-    // `xargs rm` / `xargs sh -c …` : toute commande mutante/interpréteur passée en argument
+    // `xargs rm` / `xargs /bin/sh -c …` : toute commande mutante/interpréteur en argument
     for (const a of args) {
       if (a.startsWith("-")) continue;
-      const lw = a.toLowerCase();
+      let lw = path.posix.basename(a).toLowerCase();
+      if (lw.length > 1 && lw[0] === "g" && KNOWN_CMDS.has(lw.slice(1))) lw = lw.slice(1);
       if (SIMPLE_MUTATING.has(lw) || PIPE_INTERPRETERS.has(lw) || SHELLS.has(lw) || lw.endsWith("awk")) { mark(scan, `xargs ${lw}`); return; }
     }
     return;
@@ -719,49 +961,74 @@ function analyzeSegment(words: string[], inPipeline: boolean, scan: BashAnalysis
   }
   if (cmd === "curl" || cmd === "wget") { analyzeFetch(cmd, args, scan); return; }
   if (PYTHON_CMDS.has(cmd)) {
-    if (args.includes("-c")) { mark(scan, `${cmd} -c`); return; }
+    if (findShortOpt(args, "c")) { mark(scan, `${cmd} -c`); return; }
     const mi = args.indexOf("-m");
-    if (mi >= 0 && mi + 1 < args.length) {
-      const mod = args[mi + 1].toLowerCase();
-      if (mod === "pip" || mod.startsWith("pip.")) {
-        const sub = (args[mi + 2] ?? "").toLowerCase();
-        if (sub === "install" || sub === "uninstall") { mark(scan, `${cmd} -m pip ${sub}`); return; }
+    if (mi >= 0) {
+      if (mi + 1 < args.length) {
+        const mod = args[mi + 1].toLowerCase();
+        if (mod === "pip" || mod.startsWith("pip.")) {
+          const sub = (args[mi + 2] ?? "").toLowerCase();
+          if (sub === "install" || sub === "uninstall") { mark(scan, `${cmd} -m pip ${sub}`); return; }
+        }
+        if (mod === "venv" || mod === "virtualenv") { mark(scan, `${cmd} -m ${mod}`); return; }
       }
-      if (mod === "venv" || mod === "virtualenv") { mark(scan, `${cmd} -m ${mod}`); return; }
+      return; // -m module : programme inconnu, fail-open (comportement existant)
     }
-    return; // `python script.py` / tests → autorisé (fail-open sur les programmes inconnus)
+    if (nonOptionOperands(args).length > 0) { mark(scan, `${cmd} script (exécution)`); return; }
+    return; // --version, -V, stdin sans script…
   }
   if (cmd === "node" || cmd === "deno") {
-    if (args.includes("-e") || args.includes("--eval") || args.includes("-p") || args.includes("--print")) {
+    if (findShortOpt(args, "e") || findShortOpt(args, "p") ||
+        args.includes("--eval") || args.includes("--print") ||
+        args.some((a) => a.startsWith("--eval=") || a.startsWith("--print="))) {
       mark(scan, `${cmd} -e`);
-    } else if (cmd === "deno") {
-      const sub = (firstNonOption(args) ?? "").toLowerCase();
-      if (sub === "eval") mark(scan, "deno eval");
-      else if (sub === "run" && args.includes("-")) mark(scan, "deno run - (stdin)");
+      return;
     }
-    return; // `node --test`, `node script.js`, `deno test` → autorisés
+    if (cmd === "deno") {
+      const sub = (firstNonOption(args) ?? "").toLowerCase();
+      if (sub === "eval") { mark(scan, "deno eval"); return; }
+      if (sub === "run") {
+        if (nonOptionOperands(args).length > 1) { mark(scan, "deno run script"); return; } // `-` inclus
+      }
+      return; // deno test/fmt/… → fail-open
+    }
+    if (args.some((a) => a === "--test" || a === "--check" || a === "-c" ||
+        a === "--version" || a === "-v" || a === "--help" || a === "-h")) return;
+    if (nonOptionOperands(args).length > 0) { mark(scan, "node script (exécution)"); return; }
+    return; // node --test / --version / stdin
   }
   if (cmd === "bun") {
-    if (args.includes("-e") || args.includes("--eval")) { mark(scan, "bun -e"); return; }
+    if (findShortOpt(args, "e") || args.includes("--eval") || args.some((a) => a.startsWith("--eval="))) {
+      mark(scan, "bun -e");
+      return;
+    }
     const sub = (firstNonOption(args) ?? "").toLowerCase();
-    if (NPM_MUTATING.has(sub)) mark(scan, `bun ${sub}`);
+    if (NPM_MUTATING.has(sub)) { mark(scan, `bun ${sub}`); return; }
+    if (sub !== "" && !BUN_SUBCOMMANDS.has(sub)) { mark(scan, "bun script (exécution)"); return; }
     return;
   }
   if (SHELLS.has(cmd)) {
-    const ci = args.indexOf("-c");
-    if (ci >= 0) {
-      const inner = args[ci + 1];
-      if (typeof inner === "string" && inner.length > 0) scanCommand(inner, scan, depth + 1);
-      else mark(scan, `${cmd} -c (conservateur)`);
+    const c = findShortOpt(args, "c");
+    if (c) {
+      const injected = [c.attached, c.next].filter((s) => s.length > 0);
+      if (injected.length === 0) mark(scan, `${cmd} -c (conservateur)`);
+      for (const inner of injected) scanCommand(inner, scan, depth + 1);
+      return;
     }
-    return; // `bash script.sh` → fail-open (comme `node --test`)
+    if (findShortOpt(args, "n") || args.includes("--noexec")) return; // syntax check only
+    if (nonOptionOperands(args).length > 0) { mark(scan, `${cmd} script (exécution)`); return; }
+    return; // bash/zsh interactif ou sans script
   }
   // in-place (-i collé ou séparé, ex. -i.bak) : perl/ruby -i réécrivent les fichiers (A16/A17)
   const inPlace = (a: string): boolean => a.startsWith("-") && a.length > 1 && a.slice(1).split(".")[0].includes("i");
-  if (cmd === "perl" && (args.includes("-e") || args.includes("-pe") || args.some(inPlace))) { mark(scan, "perl -e/-i"); return; }
-  if (cmd === "ruby" && (args.includes("-e") || args.some(inPlace))) { mark(scan, "ruby -e/-i"); return; }
-  if (cmd === "php" && args.includes("-r")) { mark(scan, "php -r"); return; }
-  if (cmd === "lua" && args.includes("-e")) { mark(scan, "lua -e"); return; }
+  if (cmd === "perl" && (findShortOpt(args, "e") || args.some(inPlace))) { mark(scan, "perl -e/-i"); return; }
+  if (cmd === "ruby" && (findShortOpt(args, "e") || args.some(inPlace))) { mark(scan, "ruby -e/-i"); return; }
+  if (cmd === "php" && findShortOpt(args, "r")) { mark(scan, "php -r"); return; }
+  if (cmd === "lua" && findShortOpt(args, "e")) { mark(scan, "lua -e"); return; }
+  if (cmd === "perl" || cmd === "ruby" || cmd === "php" || cmd === "lua") {
+    if (nonOptionOperands(args).length > 0) mark(scan, `${cmd} script (exécution)`);
+    return;
+  }
   if (cmd === "awk" || cmd === "gawk" || cmd === "mawk") {
     // conservateur : system( ou redirection > (hors >=) dans le programme → mutant (A13/A14)
     const all = args.join(" ");
@@ -779,10 +1046,10 @@ function analyzeSegment(words: string[], inPipeline: boolean, scan: BashAnalysis
       if ((cmd === "tar" && (a === "-C" || a === "--directory")) ||
           (cmd === "unzip" && (a === "-d" || a === "--dir")) ||
           (cmd === "7z" && a === "-o")) {
-        if (args[k + 1]) scan.targets.push(args[k + 1]);
+        if (args[k + 1]) pushCmdTarget(scan, args[k + 1]);
       }
-      if (cmd === "7z" && a.startsWith("-o") && a.length > 2 && !a.startsWith("--")) scan.targets.push(a.slice(2));
-      if (cmd === "unzip" && a.startsWith("-d") && a.length > 2 && !a.startsWith("--")) scan.targets.push(a.slice(2));
+      if (cmd === "7z" && a.startsWith("-o") && a.length > 2 && !a.startsWith("--")) pushCmdTarget(scan, a.slice(2));
+      if (cmd === "unzip" && a.startsWith("-d") && a.length > 2 && !a.startsWith("--")) pushCmdTarget(scan, a.slice(2));
     }
     return;
   }
@@ -797,9 +1064,9 @@ function analyzeSegment(words: string[], inPipeline: boolean, scan: BashAnalysis
     if (args.includes("--version") || args.includes("--help")) return;
     mark(scan, `${cmd} (compilateur : écrit un binaire)`);
     const oi = args.indexOf("-o");
-    if (oi >= 0 && args[oi + 1]) scan.targets.push(args[oi + 1]);
+    if (oi >= 0 && args[oi + 1]) pushCmdTarget(scan, args[oi + 1]);
     const oa = args.find((a) => a.startsWith("-o") && a.length > 2 && !a.startsWith("--"));
-    if (oa) scan.targets.push(oa.slice(2));
+    if (oa) pushCmdTarget(scan, oa.slice(2));
     return;
   }
   if (cmd === "go") {
@@ -808,7 +1075,7 @@ function analyzeSegment(words: string[], inPipeline: boolean, scan: BashAnalysis
         args.some((a) => a === "-o" || (a.startsWith("-o") && a.length > 2 && !a.startsWith("--")))) {
       mark(scan, `go ${sub || "-o"}`);
       const oi = args.indexOf("-o");
-      if (oi >= 0 && args[oi + 1]) scan.targets.push(args[oi + 1]);
+      if (oi >= 0 && args[oi + 1]) pushCmdTarget(scan, args[oi + 1]);
     }
     return; // go test/run/vet → fail-open
   }
@@ -819,13 +1086,16 @@ function analyzeSegment(words: string[], inPipeline: boolean, scan: BashAnalysis
     const a = args[k];
     if (a === "-o" || a === "--output") {
       const t = args[k + 1];
-      if (t && !t.startsWith("-")) { mark(scan, `inconnu -o ${truncate(t, 60)}`); scan.targets.push(t); }
+      if (t !== undefined && t !== "" && !isDeviceDiscard(t)) {
+        mark(scan, `inconnu -o ${truncate(t, 60)}`);
+        pushCmdTarget(scan, t);
+      }
     } else if (a.startsWith("--output=")) {
       const t = a.slice("--output=".length);
-      if (t) { mark(scan, `inconnu --output=${truncate(t, 60)}`); scan.targets.push(t); }
+      if (t) { mark(scan, `inconnu --output=${truncate(t, 60)}`); pushCmdTarget(scan, t); }
     } else if (a.startsWith("-o") && a.length > 2 && !a.startsWith("--")) {
       const t = a.slice(2);
-      mark(scan, `inconnu -o${truncate(t, 60)}`); scan.targets.push(t);
+      mark(scan, `inconnu -o${truncate(t, 60)}`); pushCmdTarget(scan, t);
     }
   }
 }
@@ -833,7 +1103,15 @@ function analyzeSegment(words: string[], inPipeline: boolean, scan: BashAnalysis
 function analyzeGit(args: string[], scan: BashAnalysis): void {
   let i = 0;
   while (i < args.length && args[i].startsWith("-")) {
-    const a = args[i].toLowerCase();
+    const raw = args[i];
+    const a = raw.toLowerCase();
+    // `-c name=value` / `--config-env=…` injecte une config (hooks, fsmonitor,
+    // alias…) exécutée par git : mutant quel que soit le sous-commande.
+    if (raw === "-c" || (raw.startsWith("-c") && !raw.startsWith("--")) ||
+        a === "--config-env" || a.startsWith("--config-env=")) {
+      mark(scan, "git -c/--config-env (config injectée)");
+      return;
+    }
     if (GIT_GLOBAL_OPTS_WITH_VALUE.has(a)) { i += 2; continue; }
     i++;
   }
@@ -873,8 +1151,8 @@ function analyzeFetch(cmd: string, args: string[], scan: BashAnalysis): void {
     // wget sauvegarde par défaut → mutant, sauf --spider ou sortie discard
     if (args.includes("--spider")) return;
     const oi = args.findIndex((a) => a === "-O" || a === "--output-document");
-    if (oi >= 0 && isDiscardTarget(args[oi + 1] ?? "")) return;
-    if (args.some((a) => a.startsWith("-O") && a.length > 2 && isDiscardTarget(a.slice(2)))) return;
+    if (oi >= 0 && isDiscardOutput(args[oi + 1] ?? "")) return;
+    if (args.some((a) => a.startsWith("-O") && a.length > 2 && isDiscardOutput(a.slice(2)))) return;
     mark(scan, "wget (télécharge des fichiers)");
     return;
   }
@@ -883,13 +1161,13 @@ function analyzeFetch(cmd: string, args: string[], scan: BashAnalysis): void {
     const a = args[k];
     if (a === "-o" || a === "--output") {
       const t = args[k + 1] ?? "";
-      if (t && !isDiscardTarget(t)) { mark(scan, `curl -o ${truncate(t, 60)}`); scan.targets.push(t); }
+      if (t && !isDiscardOutput(t)) { mark(scan, `curl -o ${truncate(t, 60)}`); pushCmdTarget(scan, t); }
     } else if (a.startsWith("--output=")) {
       const t = a.slice("--output=".length);
-      if (!isDiscardTarget(t)) { mark(scan, `curl --output=${truncate(t, 60)}`); scan.targets.push(t); }
+      if (!isDiscardOutput(t)) { mark(scan, `curl --output=${truncate(t, 60)}`); pushCmdTarget(scan, t); }
     } else if (a.startsWith("-o") && a.length > 2 && !a.startsWith("--")) {
       const t = a.slice(2);
-      if (!isDiscardTarget(t)) { mark(scan, `curl -o${truncate(t, 60)}`); scan.targets.push(t); }
+      if (!isDiscardOutput(t)) { mark(scan, `curl -o${truncate(t, 60)}`); pushCmdTarget(scan, t); }
     } else if (a === "-O" || a === "--remote-name" || a === "--remote-name-all") {
       mark(scan, `curl ${a} (sauvegarde un fichier)`);
     }
@@ -923,9 +1201,19 @@ function scanCommand(cmd: string, scan: BashAnalysis, depth: number): void {
     // l'accumulation) comme de analyzeSegment : on lit le flag APRÈS
     // l'analyse, on le remet à zéro pour le segment suivant.
     analyzeSegment(words, inPipeline, scan, depth);
-    if (scan.segmentMutating) scan.mutatingSegments.push(scan.targets.slice(targetsMark));
+    if (scan.segmentMutating) {
+      scan.mutatingSegments.push(scan.targets.slice(targetsMark));
+      scan.mutatingSegmentInfo.push({
+        fromCommand: scan.segmentFromCommand,
+        cmdTargets: scan.segmentCmdTargets,
+        cmd: scan.segmentCmdName,
+      });
+    }
     targetsMark = scan.targets.length;
     scan.segmentMutating = false;
+    scan.segmentFromCommand = false;
+    scan.segmentCmdTargets = 0;
+    scan.segmentCmdName = "";
     words = [];
     inPipeline = afterPipe;
   };
@@ -933,6 +1221,12 @@ function scanCommand(cmd: string, scan: BashAnalysis, depth: number): void {
   while (i < n) {
     const c = cmd[i];
     if (c === " " || c === "\t" || c === "\r") { pushWord(); i++; continue; }
+    if (c === "#" && !hasWord) { // commentaire : jusqu'à la fin de ligne
+      const e = cmd.indexOf("\n", i);
+      if (e < 0) break;
+      i = e;
+      continue;
+    }
     if (c === "\n") {
       flushSegment(false);
       // Consomme les corps d'heredoc (jamais parsés comme des commandes).
@@ -959,10 +1253,19 @@ function scanCommand(cmd: string, scan: BashAnalysis, depth: number): void {
       if (cmd[i + 1] === "|") { flushSegment(false); i += 2; continue; }
       flushSegment(true); i++; continue; // pipeline : le segment suivant est analysé
     }
-    if (c === "(" && !hasWord) {
+    if (c === "(") {
       const end = findMatchingParen(cmd, i);
-      if (end < 0) { mark(scan, "sous-shell mal formé (conservateur)"); return; }
-      scanCommand(cmd.slice(i + 1, end), scan, depth + 1);
+      if (end < 0) { mark(scan, "parenthèse mal formée (conservateur)"); return; }
+      if (hasWord) {
+        // `nom()` / `arr=(…)` : définition de fonction ou tableau, jamais
+        // exécuté ici mais un appel ultérieur ne serait pas analysé → marqué.
+        mark(scan, "définition de fonction/tableau (conservateur)");
+      } else if (cmd[i + 1] === "(") {
+        // `(( … ))` arithmétique : `>`/`<` n'y sont pas des redirections.
+        scanSubstitutions(cmd.slice(i + 2, end - 1), scan, depth + 1);
+      } else {
+        scanCommand(cmd.slice(i + 1, end), scan, depth + 1);
+      }
       i = end + 1;
       continue;
     }
@@ -981,7 +1284,7 @@ function scanCommand(cmd: string, scan: BashAnalysis, depth: number): void {
     }
     if (c === "<") {
       if (cmd[i + 1] === "<") {
-        if (cmd[i + 2] === "<") { i = skipWord(cmd, i + 3); continue; } // herestring <<< : entrée
+        if (cmd[i + 2] === "<") { i = skipWord(cmd, i + 3, scan); continue; } // herestring <<< : entrée
         let k = i + 2;
         let stripTabs = false;
         if (cmd[k] === "-") { stripTabs = true; k++; }
@@ -1006,7 +1309,7 @@ function scanCommand(cmd: string, scan: BashAnalysis, depth: number): void {
         i = end + 1;
         continue;
       }
-      i = skipWord(cmd, i + 1); // redirection d'entrée : non mutante
+      i = skipWord(cmd, i + 1, scan); // redirection d'entrée : non mutante
       continue;
     }
     // mot (quotes/échappements/$()/backticks gérés par readToken)
@@ -1020,7 +1323,17 @@ function scanCommand(cmd: string, scan: BashAnalysis, depth: number): void {
 
 /** Analyse complète d'une commande bash (segments analysés un par un). */
 export function analyzeBashCommand(command: string): BashAnalysis {
-  const scan: BashAnalysis = { mutating: false, targets: [], detail: "", mutatingSegments: [], segmentMutating: false };
+  const scan: BashAnalysis = {
+    mutating: false,
+    targets: [],
+    detail: "",
+    mutatingSegments: [],
+    mutatingSegmentInfo: [],
+    segmentMutating: false,
+    segmentFromCommand: false,
+    segmentCmdTargets: 0,
+    segmentCmdName: "",
+  };
   try {
     scanCommand(String(command ?? ""), scan, 0);
   } catch (e) {
@@ -1119,12 +1432,18 @@ function decideInner(
     if (command.trim() === "") return { block: false };
     const a = analyzeBashCommand(command);
     if (!a.mutating) return { block: false };
-    // Audit externe n°3 (F1) : CHAQUE segment mutant doit prouver SES cibles
-    // exemptées. Avant, les cibles de tous les segments étaient mises en commun :
-    // `rm -rf /x > .compagnon/l` et `echo > .compagnon/l; rm -rf /x` passaient
-    // le gate armé (le redirect exempt blanchissait le mot mutant).
+    // Audit externe n°3 (F1) : CHAQUE segment mutant doit prouver SES cibles.
+    // Une redirection exempte ne blanchit jamais un mutant sans cible
+    // (`python3 -c … > .compagnon/log`) : il faut une cible issue de la
+    // COMMANDE, ou une redirection seule émise par un lecteur sûr (echo, cat…).
     const exemptAll = a.mutatingSegments.length > 0 &&
-      a.mutatingSegments.every((ts) => ts.length > 0 && ts.every((t) => isPathExempt(t, ctx.cwd, ctx.pkgDir)));
+      a.mutatingSegments.every((ts, idx) => {
+        if (ts.length === 0 || !ts.every((t) => isPathExempt(t, ctx.cwd, ctx.pkgDir))) return false;
+        const info = a.mutatingSegmentInfo[idx];
+        if (!info) return false;
+        if (!info.fromCommand) return info.cmd === "" || SAFE_REDIRECT_CMDS.has(info.cmd);
+        return info.cmdTargets > 0;
+      });
     if (exemptAll) return { block: false }; // toutes les cibles de tous les segments mutants sont exemptées
     const detail = `${a.detail ? a.detail + " — " : ""}${truncate(command, 200)}`;
     return mutationGate(state, toolName, detail);

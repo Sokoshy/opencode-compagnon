@@ -29,15 +29,10 @@
  *   found → the mutation is still recorded with `path: ""` (the event is
  *   real; only its detail is missing). Exact duplicates — same tool AND same
  *   path — are collapsed, so one turn never counts the same result twice.
- * - **`Quiz.seen` and `Lesson.stepApprovedAt` are additive JSON fields**,
- *   not declared in `deck.ts` (out of this task's writable perimeter: only
- *   capture.ts, restore.ts and tests/capture.test.ts may change). They are
- *   written into deck.json and survive until the next `loadDeck()` — whose
- *   `normalize*` functions repair field by field and drop unknown keys.
- *   Nothing consumes them yet, and grading is untouched: `seen` means
+ * - **`Quiz.seen` and `Lesson.stepApprovedAt` are additive JSON fields**
+ *   declared and normalized by `deck.ts`. Grading is untouched: `seen` means
  *   "presented", never "answered" (a quiz stays open while
- *   `attempts.length === 0`). The follow-up belongs to deck.ts
- *   (`Quiz.seen`, `Lesson.stepApprovedAt` + their normalizers).
+ *   `attempts.length === 0`).
  * - **Newest live lesson** = the `status: "live"` lesson with the greatest
  *   `updatedAt` (fallback `createdAt`). A lesson finished less than 2 hours
  *   ago stays on the Live tab but is no longer "live" for an approval.
@@ -54,7 +49,7 @@
  */
 
 import { loadDeck, saveDeck, withDeckLock, logActivity, dayKey } from "./deck.ts";
-import type { ActivityEntry, DeckData, Lesson, Quiz } from "./deck.ts";
+import type { DeckData, Lesson } from "./deck.ts";
 
 // ===========================================================================
 // 1. Mutations collected from a turn's tool results
@@ -191,6 +186,8 @@ export interface CaptureInput {
   presentedQuizIds: string[];
   /** An implementation checkpoint was approved this turn. */
   validated: boolean;
+  /** Project basename (cwd) the approval belongs to; omit to accept any project. */
+  project?: string;
   /** Clock override for tests; defaults to `Date.now()`. */
   now?: number;
 }
@@ -203,13 +200,16 @@ export interface CaptureResult {
   quizSeen: string[];
   /** Live lesson stamped with `stepApprovedAt`, if any. */
   lessonTouched: string | null;
+  /** Present and `false` only when the flush could not be persisted. */
+  ok?: boolean;
 }
 
 /** Newest lesson still in progress (done lessons are not live for an approval). */
-function newestLiveLesson(db: DeckData): Lesson | null {
+function newestLiveLesson(db: DeckData, project?: string): Lesson | null {
   let best: Lesson | null = null;
   for (const lesson of db.lessons) {
     if (lesson.status !== "live") continue;
+    if (project !== undefined && lesson.project !== project) continue;
     if (!best) {
       best = lesson;
       continue;
@@ -220,10 +220,6 @@ function newestLiveLesson(db: DeckData): Lesson | null {
   }
   return best;
 }
-
-/** The deck shape this flush adds to (`Quiz.seen`, `Lesson.stepApprovedAt`). */
-type SeenQuiz = Quiz & { seen?: boolean };
-type ApprovedLesson = Lesson & { stepApprovedAt?: number };
 
 /**
  * Flush one turn into `deck.json`:
@@ -245,6 +241,7 @@ export function flushCapture(deckDir: string, input: CaptureInput): CaptureResul
     const presented = Array.isArray(input.presentedQuizIds)
       ? input.presentedQuizIds.filter((id) => typeof id === "string" && id !== "")
       : [];
+    const project = typeof input.project === "string" && input.project !== "" ? input.project : undefined;
     // Audit externe F2 : read-modify-write du deck GLOBAL → verrou consultatif.
     return withDeckLock(deckDir, (): CaptureResult => {
     const db = loadDeck(deckDir);
@@ -260,9 +257,8 @@ export function flushCapture(deckDir: string, input: CaptureInput): CaptureResul
       const wanted = new Set(presented);
       for (const quiz of db.quizzes) {
         if (!wanted.has(quiz.id)) continue;
-        const record = quiz as SeenQuiz;
-        if (record.seen !== true) {
-          record.seen = true;
+        if (quiz.seen !== true) {
+          quiz.seen = true;
           changed = true;
         }
         if (!quizSeen.includes(quiz.id)) quizSeen.push(quiz.id);
@@ -271,9 +267,9 @@ export function flushCapture(deckDir: string, input: CaptureInput): CaptureResul
 
     let lessonTouched: string | null = null;
     if (input.validated === true) {
-      const lesson = newestLiveLesson(db);
+      const lesson = newestLiveLesson(db, project);
       if (lesson) {
-        (lesson as ApprovedLesson).stepApprovedAt = now;
+        lesson.stepApprovedAt = now;
         lessonTouched = lesson.id;
         changed = true;
       }
@@ -283,7 +279,7 @@ export function flushCapture(deckDir: string, input: CaptureInput): CaptureResul
     return { recorded: mutations.length, quizSeen, lessonTouched };
     });
   } catch {
-    return empty;
+    return { ...empty, ok: false };
   }
 }
 
@@ -324,11 +320,14 @@ export function captureNote(mutations: TurnMutation[], now: number = Date.now())
  * entrées, les plus récentes). Le titre doit être une LIGNE EXACTE : un
  * « ## Build logs » ou « ## Build log archive » de l'apprenant n'est ni
  * renommé ni vidé — sans ligne exacte, la section est ajoutée en fin de
- * fichier. Pure : aucun fs, directement testable.
+ * fichier. La section s'arrête au prochain titre : les sections suivantes
+ * (ex. « ## Pending decision ») sont réattachées intactes. Pure : aucun fs,
+ * directement testable.
  */
 export function mergeBuildLog(text: string, line: string, max: number): string {
 	const section = "## Build log";
 	const entry = `- ${line}`;
+	const limit = Number.isFinite(max) ? Math.max(1, Math.floor(max)) : 1;
 	const lines = text.split("\n");
 	let at = -1;
 	for (let i = lines.length - 1; i >= 0; i -= 1) {
@@ -338,10 +337,19 @@ export function mergeBuildLog(text: string, line: string, max: number): string {
 		}
 	}
 	if (at >= 0) {
+		let end = lines.length;
+		for (let i = at + 1; i < lines.length; i += 1) {
+			if (/^#{1,6}\s/.test(lines[i])) {
+				end = i;
+				break;
+			}
+		}
 		const before = lines.slice(0, at);
-		const oldBullets = lines.slice(at + 1).filter((l) => l.startsWith("- "));
-		const kept = [...oldBullets, entry].slice(-max);
-		return `${before.join("\n").replace(/\s+$/, "")}\n\n${section}\n\n${kept.join("\n")}\n`;
+		const oldBullets = lines.slice(at + 1, end).filter((l) => l.startsWith("- "));
+		const kept = [...oldBullets, entry].slice(-limit);
+		const head = `${before.join("\n").replace(/\s+$/, "")}\n\n${section}\n\n${kept.join("\n")}`;
+		const tail = lines.slice(end).join("\n").replace(/\s+$/, "");
+		return tail === "" ? `${head}\n` : `${head}\n\n${tail}\n`;
 	}
 	return `${text.replace(/\s*$/, "")}\n\n${section}\n\n${entry}\n`;
 }

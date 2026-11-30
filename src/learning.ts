@@ -186,20 +186,26 @@ const ANSWER_INPUT = {
 // Registration
 // ---------------------------------------------------------------------------
 
-/** Register Phase 3 tools; no-op off `context.sessionID`; doux. */
+/** Register Phase 3 tools; no-op off `context.sessionID` or when `isDenied`; doux. */
 export async function registerLearningTools(
   tool: Plugin.Context["tool"],
   isOff: (sid: string) => boolean,
   directory: string,
+  isDenied?: (sid: string) => boolean,
 ): Promise<void> {
   const DECK_DIR = compagnonDir(); // `DECK_DIR`
   const projectDir = typeof directory === "string" ? directory : "";
 
   const offNoop = (sid: string): boolean => {
     try {
-      return isOff(sid);
+      if (isOff(sid)) return true;
     } catch {
       return false;
+    }
+    try {
+      return isDenied?.(sid) === true; // e.g. the builder child
+    } catch {
+      return true;
     }
   };
 
@@ -211,7 +217,7 @@ export async function registerLearningTools(
         `OpenCode v2 learning tools. \`${LESSON_TOOL_NAME}\`: \`action\` \`create\` (title required; goal; critique; tags) ` +
         `opens a lesson on the shared deck (\`Lesson ready...\`); \`action\` \`complete\` (\`lesson_id\` required; summary; changes; concepts) ` +
         `closes it with score + coverage (\`Coverage warning...\` for concepts with no tagged flashcard). ` +
-        `guidelines→description/system. ` + LEARNING_TOOLS_SYSTEM,
+        `guidelines→description/system. `,
       input: LESSON_INPUT,
       execute: async (input, context): Promise<ToolResult> =>
         safe(() => {
@@ -265,7 +271,7 @@ export async function registerLearningTools(
         `\`${ITEMS_TOOL_NAME}\`: append to a live lesson (\`lesson_id\` required). ` +
         `\`notes\`≤${NOTES_MAX}; \`quiz\`≤${QUIZ_MAX} (question, options 2–4, integer \`answer_index\`, explanation, tags, kind \`predict|check|diff\`); ` +
         `\`flashcards\`≤${FLASHCARDS_MAX} (front, back, tags); \`changes\`≤${CHANGES_MAX} (file?, what, why); \`summary\`. ` +
-        `\`metadata:{flashcard_ids,quiz_ids}\`; counts. ` + LEARNING_TOOLS_SYSTEM,
+        `\`metadata:{flashcard_ids,quiz_ids}\`; counts. `,
       input: ITEMS_INPUT,
       execute: async (input, context): Promise<ToolResult> =>
         safe(() => {
@@ -307,30 +313,48 @@ export async function registerLearningTools(
         `\`quiz_id\` != null → \`answerQuiz\` \`chosen_index\` integer \`chosen_index ?? -1\`, \`source:"agent"\`, no LLM; ` +
         `\`Correct\`/\`Not correct\`; \`metadata=result\`. ` +
         `\`card_id\` + \`grade\` (\`again|hard|good|easy\`) → \`gradeCard\`; \`metadata=result\`. ` +
-        `never judge grade yourself. pass message when nothing to grade. ` + LEARNING_TOOLS_SYSTEM,
+        `never judge grade yourself. pass message when nothing to grade. `,
       input: ANSWER_INPUT,
       execute: async (input, context): Promise<ToolResult> =>
         safe(() => {
           if (offNoop(context.sessionID)) return textResult("compagnon off for this session.");
           const i = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-          const quiz_id = i.quiz_id;
-          if (quiz_id !== null && quiz_id !== undefined && asString(quiz_id) !== "") {
-            const chosen = typeof i.chosen_index === "number" ? i.chosen_index : Number.NaN;
-            const chosen_index = Number.isInteger(chosen) ? chosen : (i.chosen_index ?? -1); // `chosen_index ?? -1`
-            const r = answerQuiz(DECK_DIR, {
-              quiz_id: asString(quiz_id),
-              chosen_index: typeof chosen_index === "number" ? chosen_index : -1,
-              source: "agent", // no LLM
-            });
-            return textResult(r.correct ? `Correct. ${r.correct_answer}` : `Not correct. Correct answer: ${r.correct_answer}`, r as unknown as Record<string, unknown>);
-          }
+          const quiz_id = asString(i.quiz_id);
           const card_id = asString(i.card_id);
           const grade = asString(i.grade);
-          if (card_id !== "" && (GRADES as readonly string[]).includes(grade)) {
-            const r = gradeCard(DECK_DIR, { card_id, grade: grade as Grade });
-            return textResult(`Graded ${r.card_id} ${grade}; next due ${r.next_due}.`, r as unknown as Record<string, unknown>);
+          const parts: string[] = [];
+          const metadata: Record<string, unknown> = {};
+          // Grade both when both are supplied; one bad target never hides the other.
+          if (quiz_id !== "") {
+            try {
+              const chosen = Number.isInteger(i.chosen_index) ? (i.chosen_index as number) : -1; // `chosen_index ?? -1`
+              const r = answerQuiz(DECK_DIR, {
+                quiz_id,
+                chosen_index: chosen,
+                source: "agent", // no LLM
+              });
+              parts.push(r.correct ? `Correct. ${r.correct_answer}` : `Not correct. Correct answer: ${r.correct_answer}`);
+              Object.assign(metadata, r, { quiz_id });
+            } catch (error) {
+              parts.push(error instanceof Error ? error.message : String(error));
+            }
           }
-          return textResult("pass: nothing to grade (need `quiz_id`+`chosen_index`, or `card_id`+`grade`)."); // souple
+          if (card_id !== "" && (GRADES as readonly string[]).includes(grade)) {
+            try {
+              const r = gradeCard(DECK_DIR, { card_id, grade: grade as Grade });
+              parts.push(`Graded ${r.card_id} ${grade}; next due ${r.next_due}.`);
+              Object.assign(metadata, r, { grade });
+            } catch (error) {
+              parts.push(error instanceof Error ? error.message : String(error));
+            }
+          }
+          if (parts.length === 0) {
+            return textResult("pass: nothing to grade (need `quiz_id`+`chosen_index`, or `card_id`+`grade`)."); // souple
+          }
+          return textResult(
+            parts.join("\n"),
+            Object.keys(metadata).length > 0 ? metadata : undefined,
+          );
         }),
     });
   });

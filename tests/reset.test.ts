@@ -35,6 +35,7 @@ import os from "node:os";
 import path from "node:path";
 
 import {
+  MAX_NOTE_BYTES,
   backupsDir,
   freshTemplates,
   reset,
@@ -109,6 +110,39 @@ function confirm(cwd: string): ResetResult {
 
 function readNote(state: string, name: string): string {
   return fs.readFileSync(path.join(state, name), "utf8");
+}
+
+/**
+ * Record the path behind every fsynced descriptor (fsync only takes the fd).
+ * `afterDir` runs after the real fsync, to simulate a concurrent writer.
+ */
+function trackFsync(afterDir?: (target: string) => void): {
+  synced: string[];
+  restore: () => void;
+} {
+  const originalOpen = fs.openSync;
+  const originalFsync = fs.fsyncSync;
+  const opened = new Map<number, string>();
+  const synced: string[] = [];
+  const patch = fs as unknown as Record<string, unknown>;
+  patch.openSync = (file: fs.PathLike, flags: fs.OpenMode, mode?: fs.Mode): number => {
+    const fd = originalOpen(file, flags, mode);
+    if (typeof file === "string") opened.set(fd, file);
+    return fd;
+  };
+  patch.fsyncSync = (fd: number): void => {
+    const target = opened.get(fd);
+    if (target !== undefined) synced.push(target);
+    originalFsync(fd);
+    if (target !== undefined) afterDir?.(target);
+  };
+  return {
+    synced,
+    restore: () => {
+      patch.openSync = originalOpen;
+      patch.fsyncSync = originalFsync;
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -513,6 +547,102 @@ test("15. a failed replacement keeps the complete backup and reports the failure
   } finally {
     (fs as unknown as { renameSync: unknown }).renameSync = originalRename;
   }
+});
+
+// ---------------------------------------------------------------------------
+// 16-19. Bounds, durability, lock and race
+// ---------------------------------------------------------------------------
+
+test("16. a note above MAX_NOTE_BYTES is refused before being read", (t) => {
+  const root = tempRoot(t);
+  const dir = project(root);
+  const state = path.join(dir, ".compagnon");
+  writeNotes(state);
+  const progress = path.join(state, "progress.md");
+  // Sparse file: above the bound without allocating MAX_NOTE_BYTES in memory.
+  fs.rmSync(progress);
+  const fd = fs.openSync(progress, "w");
+  try {
+    fs.ftruncateSync(fd, MAX_NOTE_BYTES + 1);
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  assert.throws(() => snapshot(dir), /oversized/);
+  assert.throws(() => reset(dir), /oversized/);
+  assert.equal(fs.statSync(progress).size, MAX_NOTE_BYTES + 1, "the note is untouched");
+  assert.equal(fs.existsSync(backupsDir(state)), false);
+});
+
+test("17. the reset-* directory entry is fsynced in backups/", (t) => {
+  const root = tempRoot(t);
+  const dir = project(root);
+  const state = path.join(dir, ".compagnon");
+  writeNotes(state);
+
+  const tracker = trackFsync();
+  let result: ResetResult | null = null;
+  try {
+    result = confirm(dir);
+  } finally {
+    tracker.restore();
+  }
+  assert.ok(result);
+  assert.equal(result.status, "done", JSON.stringify(result));
+  assert.ok(
+    tracker.synced.includes(backupsDir(state)),
+    `backups/ must be fsynced (got ${tracker.synced.join(", ")})`,
+  );
+});
+
+test("18. a concurrent reset lock fails without touching the notes; stale locks expire", (t) => {
+  const root = tempRoot(t);
+  const dir = project(root);
+  const state = path.join(dir, ".compagnon");
+  const originals = writeNotes(state);
+  const preview = asPreview(reset(dir));
+  const lock = path.join(state, ".reset.lock");
+  fs.mkdirSync(lock);
+
+  const result = asResult(reset(dir, preview.fingerprint as string));
+  assert.equal(result.status, "failed");
+  assert.match(result.error as string, /in progress/i);
+  assertOriginals(state, originals);
+  assert.equal(fs.existsSync(backupsDir(state)), false, "nothing is backed up behind the lock");
+  assert.equal(fs.existsSync(lock), true, "a lock we did not take is left alone");
+
+  // A lock this old belongs to a killed process: the next reset discards it.
+  const stale = new Date(Date.now() - 11 * 60 * 1000);
+  fs.utimesSync(lock, stale, stale);
+  assert.equal(confirm(dir).status, "done");
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test("19. a note changed after the backup aborts before any replacement", (t) => {
+  const root = tempRoot(t);
+  const dir = project(root);
+  const state = path.join(dir, ".compagnon");
+  const originals = writeNotes(state);
+  const preview = asPreview(reset(dir));
+
+  // After the backup directory is flushed, another session edits progress.md.
+  const tracker = trackFsync((target) => {
+    if (/[\\/]backups[\\/]reset-[^\\/]+$/.test(target)) {
+      fs.writeFileSync(path.join(state, "progress.md"), "changed during reset\n");
+    }
+  });
+  let result: ResetResult | null = null;
+  try {
+    result = asResult(reset(dir, preview.fingerprint as string));
+  } finally {
+    tracker.restore();
+  }
+  assert.ok(result);
+  assert.equal(result.status, "failed");
+  assert.match(result.error as string, /changed during backup/i);
+  assert.deepEqual(fs.readFileSync(path.join(state, "profile.md")), originals["profile.md"]);
+  assert.equal(readNote(state, "progress.md"), "changed during reset\n");
+  assert.equal(fs.existsSync(path.join(state, ".reset.lock")), false, "the lock is released");
 });
 
 // ---------------------------------------------------------------------------

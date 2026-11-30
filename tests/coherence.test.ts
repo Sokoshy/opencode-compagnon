@@ -166,25 +166,20 @@ test("formatQuizReport: exact pi wording, singular/plural and missed", () => {
   );
 });
 
-test("prompt takes unreported once; context pushes the report even when the profile is inactive", async () => {
+test("context takes unreported once and pushes the report even when the profile is inactive", async () => {
   await withSandbox(async (project) => {
     const deck = makeDeck(project);
     writeProfile(project, "paused");
     const mockCtx = makeCtx(project);
     await plugin.setup(mockCtx.ctx);
 
-    await mockCtx.hooks.get("prompt")?.({
-      sessionID: "s1",
-      messageID: "m1",
-      prompt: { text: "hello" },
-      delivery: "queue",
-    });
-    assert.equal(loadDeck(deck.dir).quizzes[0]?.attempts[0]?.reported, true);
+    assert.equal(mockCtx.hooks.has("prompt"), false); // no prompt hook anymore
 
     const system: Array<{ type: string; text: string }> = [];
     await mockCtx.hooks.get("context")?.({ sessionID: "s1", system });
     assert.equal(system.length, 1, "report arrives even with an inactive profile");
     assert.match(system[0]!.text, /Dashboard quiz report \(1 answer: 1 correct\)\./);
+    assert.equal(loadDeck(deck.dir).quizzes[0]?.attempts[0]?.reported, true);
 
     const second: Array<{ type: string; text: string }> = [];
     await mockCtx.hooks.get("context")?.({ sessionID: "s1", system: second });
@@ -201,17 +196,10 @@ test("off never takes unreported answers and never delivers their report", async
     await plugin.setup(mockCtx.ctx);
     await mockCtx.run("s1", "off");
 
-    await mockCtx.hooks.get("prompt")?.({
-      sessionID: "s1",
-      messageID: "m1",
-      prompt: { text: "hello" },
-      delivery: "queue",
-    });
-    assert.equal(loadDeck(deck.dir).quizzes[0]?.attempts[0]?.reported, false);
-
     const system: Array<{ type: string; text: string }> = [];
     await mockCtx.hooks.get("context")?.({ sessionID: "s1", system });
     assert.equal(system.length, 0);
+    assert.equal(loadDeck(deck.dir).quizzes[0]?.attempts[0]?.reported, false);
   });
 });
 

@@ -74,8 +74,15 @@ async function waitFor(predicate: () => boolean, label: string): Promise<void> {
 type Method = "get" | "create" | "switchAgent" | "switchModel" | "prompt" | "wait" | "context" | "remove" | "synthetic" | "interrupt";
 type Call = { method: string; input: any };
 
-function makeDeps(overrides: Partial<Record<Method, (input: any) => unknown>> = {}) {
+function makeDeps(
+  overrides: Partial<Record<Method, (input: any) => unknown>> = {},
+  diffResults: unknown[] = [
+    { data: [] },
+    { data: [{ file: "src/a.ts", patch: "@@ +added", additions: 1, deletions: 2, status: "modified" }] },
+  ],
+) {
   const calls: Call[] = [];
+  let diffIndex = 0;
   const defaults: Record<Method, (input: any) => unknown> = {
     get: async (input) => ({ id: input.sessionID, model: MODEL }),
     create: async () => ({ id: "builder-child" }),
@@ -99,11 +106,9 @@ function makeDeps(overrides: Partial<Record<Method, (input: any) => unknown>> = 
   const vcs = {
     diff: async (input: unknown) => {
       calls.push({ method: "diff", input });
-      return {
-        data: [
-          { file: "src/a.ts", patch: "@@ +added", additions: 1, deletions: 2, status: "modified" },
-        ],
-      };
+      const result = diffResults[Math.min(diffIndex, diffResults.length - 1)] ?? { data: [] };
+      diffIndex += 1;
+      return result;
     },
   };
   const deps = {
@@ -260,6 +265,7 @@ test("runBuilder: create → switches → prompt → wait → context → diff �
   assert.deepEqual(callNames(calls), [
     "get",
     "create",
+    "diff",
     "switchAgent",
     "switchModel",
     "prompt",
@@ -281,11 +287,15 @@ test("runBuilder: create → switches → prompt → wait → context → diff �
   });
   assert.deepEqual(callInput(calls, "switchModel"), { sessionID: "builder-child", model: MODEL });
   assert.deepEqual(callInput(calls, "prompt"), { sessionID: "builder-child", text: "Implement the step" });
-  assert.deepEqual(callInput(calls, "diff"), {
-    location: { directory: "/repo" },
-    mode: "working",
-    context: 3,
-  });
+  const diffs = calls.filter((call) => call.method === "diff");
+  assert.equal(diffs.length, 2);
+  for (const call of diffs) {
+    assert.deepEqual(call.input, {
+      location: { directory: "/repo" },
+      mode: "working",
+      context: 3,
+    });
+  }
   assert.deepEqual(callInput(calls, "remove"), { sessionID: "builder-child" });
   const report = callInput(calls, "synthetic");
   assert.equal(report.sessionID, "parent");
@@ -300,6 +310,54 @@ test("runBuilder: create → switches → prompt → wait → context → diff �
 
   assert.equal(builder.isBuilderSession("builder-child"), false);
   assert.deepEqual(builder.activeChildren(), []);
+});
+
+test("diff baseline: only files changed during the run; pre-run changes are labelled", async () => {
+  const same = { file: "src/untouched.ts", patch: "@@ same", additions: 1, deletions: 0, status: "modified" };
+  const baseline = {
+    data: [
+      same,
+      { file: "src/already.ts", patch: "@@ old", additions: 1, deletions: 0, status: "modified" },
+    ],
+  };
+  const after = {
+    data: [
+      same,
+      { file: "src/already.ts", patch: "@@ old + new", additions: 2, deletions: 0, status: "modified" },
+      { file: "src/new.ts", patch: "@@ new", additions: 1, deletions: 0, status: "added" },
+    ],
+  };
+  const { deps, calls } = makeDeps({}, [baseline, after]);
+  const builder = createBuilder(deps);
+  const result = await builder.run("parent", "step");
+  assert.equal(result.ok, true);
+  const report = callInput(calls, "synthetic").text as string;
+  assert.match(report, /Changed files: src\/already\.ts, src\/new\.ts/);
+  assert.equal(report.includes("src/untouched.ts"), false, "unchanged pre-existing file is excluded");
+  assert.match(report, /may include changes made before the run/);
+  assert.equal(calls.filter((call) => call.method === "diff").length, 2);
+});
+
+test("failure after a write: the report names the changed files, no unproven 'back to pending'", async () => {
+  const after = {
+    data: [{ file: "src/written.ts", patch: "@@ write", additions: 1, deletions: 0, status: "modified" }],
+  };
+  const { deps, calls } = makeDeps(
+    {
+      context: async () => {
+        throw new Error("context broke");
+      },
+    },
+    [{ data: [] }, after],
+  );
+  const builder = createBuilder(deps);
+  const result = await builder.run("parent", "step");
+  assert.equal(result.ok, false);
+  const report = callInput(calls, "synthetic").text as string;
+  assert.match(report, /working tree changed/i);
+  assert.match(report, /src\/written\.ts/);
+  assert.equal(/back to pending/.test(report), false);
+  assert.match(report, /NOT proven/);
 });
 
 test("runBuilder: parent model absent → no model, no switchModel", async () => {
@@ -346,7 +404,14 @@ test("runBuilder: create/prompt/wait/context failures → failure report, child 
     assert.ok(report, `${method}: no failure report`);
     assert.match(report.text, /Builder failed/);
     assert.match(report.text, new RegExp(`fail ${method}`));
-    assert.match(report.text, /step is back to pending/);
+    if (method === "create") {
+      // no child existed, so nothing could have been written
+      assert.match(report.text, /step is back to pending/);
+    } else {
+      assert.match(report.text, /working tree changed/i);
+      assert.match(report.text, /src\/a\.ts/);
+      assert.equal(/step is back to pending/.test(report.text), false, `${method}: no unproven pending`);
+    }
     const removed = calls.some((call) => call.method === "remove");
     assert.equal(removed, method !== "create", `${method}: remove expectation`);
     assert.deepEqual(builder.activeChildren(), []);
@@ -376,11 +441,41 @@ test("cancel: interrupts/removes the active child and suppresses the report", as
   builder.cancel("parent");
   assert.equal(calls.some((call) => call.method === "interrupt" && call.input.sessionID === "builder-child"), true);
   assert.equal(calls.some((call) => call.method === "remove" && call.input.sessionID === "builder-child"), true);
-  assert.deepEqual(builder.activeChildren(), []);
+  // The child stays filtered until remove resolves; a late run cannot start yet.
+  await waitFor(() => builder.activeChildren().length === 0, "cancel removal");
+  assert.deepEqual(await builder.run("parent", "another"), { ok: false, skipped: true });
 
   gate.resolve();
   const result = await run;
   assert.deepEqual(result, { ok: false, skipped: true });
+  assert.equal(calls.some((call) => call.method === "synthetic"), false);
+});
+
+test("cancel during session.create: no prompt, one child, late events filtered until remove", async () => {
+  const createGate = deferred<{ id: string }>();
+  const removeGate = deferred<void>();
+  const { deps, calls } = makeDeps({
+    create: async () => createGate.promise,
+    remove: async () => removeGate.promise,
+  });
+  const builder = createBuilder(deps);
+  const run = builder.run("parent", "step");
+  await waitFor(() => calls.some((call) => call.method === "create"), "deferred create");
+
+  builder.cancel("parent");
+  createGate.resolve({ id: "builder-child" });
+  await waitFor(() => calls.some((call) => call.method === "remove"), "deferred child removal");
+
+  assert.equal(calls.some((call) => call.method === "prompt"), false);
+  assert.equal(calls.filter((call) => call.method === "create").length, 1);
+  assert.equal(builder.isBuilderSession("builder-child"), true);
+  assert.deepEqual(builder.activeChildren(), ["builder-child"]);
+  assert.deepEqual(await builder.run("parent", "again"), { ok: false, skipped: true });
+
+  removeGate.resolve();
+  assert.deepEqual(await run, { ok: false, skipped: true });
+  assert.equal(builder.isBuilderSession("builder-child"), false);
+  assert.deepEqual(builder.activeChildren(), []);
   assert.equal(calls.some((call) => call.method === "synthetic"), false);
 });
 
@@ -505,10 +600,26 @@ test("cleanup removes active children and clears state; idempotent", async () =>
   await waitFor(() => calls.some((call) => call.method === "prompt"), "cleanup prompt");
   builder.cleanup();
   assert.equal(calls.some((call) => call.method === "remove" && call.input.sessionID === "builder-child"), true);
-  assert.deepEqual(builder.activeChildren(), []);
+  await waitFor(() => builder.activeChildren().length === 0, "cleanup removal");
   builder.cleanup();
   gate.resolve();
   await run;
+});
+
+test("cleanup during session.create: no prompt once the child materializes", async () => {
+  const createGate = deferred<{ id: string }>();
+  const { deps, calls } = makeDeps({ create: async () => createGate.promise });
+  const builder = createBuilder(deps);
+  const run = builder.run("parent", "step");
+  await waitFor(() => calls.some((call) => call.method === "create"), "cleanup create");
+
+  builder.cleanup();
+  createGate.resolve({ id: "builder-child" });
+  assert.deepEqual(await run, { ok: false, skipped: true });
+  assert.equal(calls.some((call) => call.method === "prompt"), false);
+  assert.equal(calls.some((call) => call.method === "remove"), true);
+  assert.equal(calls.some((call) => call.method === "synthetic"), false);
+  assert.deepEqual(builder.activeChildren(), []);
 });
 
 // ---------------------------------------------------------------------------
@@ -790,10 +901,11 @@ test("plugin: approval starts one native builder; gate bypasses the child, not t
       assert.match(mock.reports[0]?.text ?? "", /Builder report/);
       assert.equal(mock.removals.some((removal) => removal.sessionID === "builder-child"), true);
 
-      // after removal the child is no longer bypassed
+      // after removal the child is no longer bypassed: arm its own per-session gate
+      await mock.run("builder-child", "gate on");
       const afterEvent: any = { ...childEvent, effect: "ask" };
       await permission!(afterEvent);
-      assert.equal(afterEvent.effect, "deny");
+      assert.equal(afterEvent.effect, "deny", "a non-builder session is gated by its own state");
     } finally {
       mock.resolveChild();
       if (typeof cleanup === "function") await cleanup();

@@ -25,6 +25,7 @@ function tmp(prefix: string): string {
 interface SetupOptions {
   start?: () => Promise<string | null>;
   autoOpen?: boolean;
+  owned?: boolean;
   notifyThrows?: boolean;
   openThrows?: boolean;
   createThrows?: boolean;
@@ -52,7 +53,7 @@ function setup(options: SetupOptions = {}) {
       calls.stop += 1;
       current = null;
     },
-    viewerActive: async () => false,
+    owned: () => options.owned ?? true,
   };
   const lifecycle = createDashboardLifecycle({
     getDeckDir: () => "/deck",
@@ -121,6 +122,19 @@ test("lifecycle: repeated on keeps the same URL and does not reopen the browser"
   assert.deepEqual(calls.notify, [`Dashboard: ${URL}`, `Dashboard: ${URL}`]);
   assert.deepEqual(calls.opened, [URL]);
   assert.equal(lifecycle.url(), URL);
+  assert.equal(lifecycle.owned(), true);
+});
+
+test("lifecycle: a reused server is reported detached, stop does not claim ownership", async () => {
+  const { lifecycle, calls } = setup({ owned: false });
+  const url = await lifecycle.start();
+  assert.equal(url, URL);
+  assert.equal(lifecycle.owned(), false);
+  assert.equal(calls.notify.length, 1);
+  assert.match(calls.notify[0]!, /detached — owned by another session/);
+  assert.doesNotThrow(() => lifecycle.stop());
+  assert.equal(calls.stop, 1);
+  assert.equal(lifecycle.url(), null);
 });
 
 test("lifecycle: autoOpen false never opens; stop is idempotent; start after stop reopens", async () => {
