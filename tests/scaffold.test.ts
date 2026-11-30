@@ -4,8 +4,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { Plugin } from "@opencode/plugin";
-import plugin, { COMPACT_INSTRUCTIONS, SKILL_DIR } from "../src/index.ts";
+import type { Plugin } from "@opencode/plugin";
+
+// @ts-expect-error Bun runtime provides bun:test; tsconfig includes node types only
+const { mock } = await import("bun:test");
+
+// Bun caches os.homedir(); a temp HOME alone does not sandbox compagnonDir().
+// Mock node:os before loading the plugin so the real ~/.compagnon is never touched.
+let sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), "compagnon-scaffold-home-"));
+mock.module("node:os", () => ({
+  ...os,
+  homedir: () => sandboxHome,
+  default: { ...os, homedir: () => sandboxHome },
+}));
+
+const { default: plugin, COMPACT_INSTRUCTIONS, SKILL_DIR } = await import("../src/index.ts");
 
 type RegisteredCommand = {
   name: string;
@@ -139,9 +152,7 @@ test("Phase 1 context restores pointers, no profile excerpts, no synthetic", asy
   const secret = "SECRET_PROFILE_EXCERPT_12345";
   fs.writeFileSync(profile, `# Ada\n\nLearning mode: active\n\n${secret}\n`, "utf8");
 
-  const home = tmp("compagnon-home-");
-  const prevHome = process.env.HOME;
-  process.env.HOME = home;
+  sandboxHome = tmp("compagnon-home-");
   try {
     const { ctx, hooks, isSyntheticCalled } = makeCtx(project);
     await plugin.setup(ctx);
@@ -162,8 +173,7 @@ test("Phase 1 context restores pointers, no profile excerpts, no synthetic", asy
     assert.equal(text.includes(secret), false); // pointers only, no note excerpts
     assert.equal(isSyntheticCalled(), false);
   } finally {
-    if (prevHome === undefined) delete process.env.HOME;
-    else process.env.HOME = prevHome;
+    // sandboxHome is reset at the start of each test; no real HOME is touched.
   }
 });
 
@@ -174,8 +184,7 @@ test("Phase 1 context re-reads fresh state on each call (no cache): add/remove p
   const profile = path.join(stateDir, "profile.md");
   fs.writeFileSync(profile, "# Ada\n\nLearning mode: active\n", "utf8");
 
-  const prevHome = process.env.HOME;
-  process.env.HOME = tmp("compagnon-home-");
+  sandboxHome = tmp("compagnon-home-");
   try {
     const { ctx, hooks } = makeCtx(project);
     await plugin.setup(ctx);
@@ -198,15 +207,13 @@ test("Phase 1 context re-reads fresh state on each call (no cache): add/remove p
     await context({ sessionID: "s", system });
     assert.equal(system.length, 3);
   } finally {
-    if (prevHome === undefined) delete process.env.HOME;
-    else process.env.HOME = prevHome;
+    // sandboxHome is reset at the start of each test; no real HOME is touched.
   }
 });
 
 test("Phase 1 context no-op when no .compagnon state dir", async () => {
   const project = tmp("compagnon-empty-");
-  const prevHome = process.env.HOME;
-  process.env.HOME = tmp("compagnon-home-");
+  sandboxHome = tmp("compagnon-home-");
   try {
     const { ctx, hooks, isSyntheticCalled } = makeCtx(project);
     await plugin.setup(ctx);
@@ -216,8 +223,7 @@ test("Phase 1 context no-op when no .compagnon state dir", async () => {
     assert.equal(system.length, 0);
     assert.equal(isSyntheticCalled(), false);
   } finally {
-    if (prevHome === undefined) delete process.env.HOME;
-    else process.env.HOME = prevHome;
+    // sandboxHome is reset at the start of each test; no real HOME is touched.
   }
 });
 
@@ -227,8 +233,7 @@ test("Phase 1 context no-op when profile inactive (paused)", async () => {
   fs.mkdirSync(stateDir, { recursive: true });
   fs.writeFileSync(path.join(stateDir, "profile.md"), "# Ada\n\nLearning mode: paused\n", "utf8");
 
-  const prevHome = process.env.HOME;
-  process.env.HOME = tmp("compagnon-home-");
+  sandboxHome = tmp("compagnon-home-");
   try {
     const { ctx, hooks } = makeCtx(project);
     await plugin.setup(ctx);
@@ -237,8 +242,7 @@ test("Phase 1 context no-op when profile inactive (paused)", async () => {
     await hooks.get("context")!({ sessionID: "s", system });
     assert.equal(system.length, 0);
   } finally {
-    if (prevHome === undefined) delete process.env.HOME;
-    else process.env.HOME = prevHome;
+    // sandboxHome is reset at the start of each test; no real HOME is touched.
   }
 });
 
@@ -268,8 +272,7 @@ test("Phase 1 compaction pushes COMPACT_INSTRUCTIONS; pending not approval; no s
 });
 
 test("Phase 1 prompt hook runs one best-effort takeUnreported, never throws, no synthetic", async () => {
-  const prevHome = process.env.HOME;
-  process.env.HOME = tmp("compagnon-home-"); // empty ~/.compagnon, nothing to report
+  sandboxHome = tmp("compagnon-home-"); // empty ~/.compagnon, nothing to report
   try {
     const { ctx, hooks, isSyntheticCalled } = makeCtx(tmp("compagnon-prompt-"));
     await plugin.setup(ctx);
@@ -287,7 +290,6 @@ test("Phase 1 prompt hook runs one best-effort takeUnreported, never throws, no 
     });
     assert.equal(isSyntheticCalled(), false);
   } finally {
-    if (prevHome === undefined) delete process.env.HOME;
-    else process.env.HOME = prevHome;
+    // sandboxHome is reset at the start of each test; no real HOME is touched.
   }
 });
