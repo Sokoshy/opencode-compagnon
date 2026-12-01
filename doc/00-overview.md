@@ -18,8 +18,8 @@ Les détails de chaque brique sont dans les documents spécialisés : [01-archit
 - Point d'entrée : `src/index.ts`, `Plugin.define({ id: "compagnon", setup })`.
 - SDK : `@opencode/plugin` (`^2.0.7`, résolu en `2.4.3` dans l'installation constatée) est la seule dépendance runtime.
 - Langage : TypeScript strict, modules ESNext, imports `.ts` directs (`tsconfig.json`, `noEmit`).
-- Tests : Bun (`bun test`, **348 tests / 18 fichiers**) ; typecheck : `tsc --noEmit`.
-- État global : `~/.compagnon/opencode/` (`config.json`, `deck.json`, `concepts.json`) ; état projet : `.compagnon/` (ou legacy `.sensible-vibes/`) dans la frontière Git.
+- Tests : Bun (`bun test`, **349 tests / 18 fichiers**) ; typecheck : `tsc --noEmit`.
+- État global : `~/.compagnon/opencode/` (`learner.md`, `config.json`, `deck.json`, `concepts.json`) ; état projet : `.compagnon/` (ou legacy `.sensible-vibes/`) dans la frontière Git. `learner.md` est le profil global partagé entre projets ; `.compagnon/profile.md` ne contient que le contexte projet.
 
 ## Arborescence réelle
 
@@ -46,7 +46,7 @@ compagnon/
 │   ├── dashboard-lifecycle.ts # auto-start du serveur, open navigateur, cache HTML
 │   ├── profile.ts             # ligne "Learning mode:" (pause/resume)
 │   └── reset.ts               # reset des notes : aperçu, empreinte, sauvegarde, remplacement atomique
-├── tests/                     # 18 fichiers de tests Bun (348 tests, voir 05-development-testing)
+├── tests/                     # 18 fichiers de tests Bun (349 tests, voir 05-development-testing)
 ├── skills/
 │   ├── compagnon/             # SKILL.md, behavior.md, onboarding.md, state-templates.md
 │   └── compagnon-review/      # SKILL.md (révision et quiz en chat)

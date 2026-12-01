@@ -68,6 +68,11 @@ export function configFilePath(): string {
   return path.join(compagnonDir(), CONFIG_FILE_NAME);
 }
 
+/** Global learner profile (`~/.compagnon/opencode/learner.md`), shared by projects. */
+export function learnerProfilePath(): string {
+  return path.join(compagnonDir(), "learner.md");
+}
+
 /**
  * Copy the old shared global files into this harness's directory once.
  * The legacy directory is left untouched; a marker prevents re-migration

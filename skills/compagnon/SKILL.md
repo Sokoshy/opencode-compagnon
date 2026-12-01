@@ -59,14 +59,23 @@ Test one level at a time with `glob` for the files you need
 directories. Stop at the first candidate you find, even if it turns out to be
 incomplete or unreadable.
 
+The restore message also gives the **global learner profile** path (`learner.md`
+in the global state directory). Read it first when it exists: it is shared by
+every project of this harness and holds overall experience, overall goal and
+default preferences. The project profile below overrides project-specific fields
+and may override preferences. Never put project-specific details in `learner.md`.
+
 ## Resume, or start onboarding
 
 When the extension is loaded, it adds a compact pointer message to the context
-on every turn while the profile is active: the state directory, the skill path,
-and the instruction to read the notes and look for pending decisions. That
-pointer is not a substitute for reading: `progress.md` and `profile.md` are
-still the source of truth, and a pending checkpoint is never an approval.
+on every turn while the profile is active: the global learner profile, the state
+directory, the skill path, and the instruction to read the notes and look for
+pending decisions. That pointer is not a substitute for reading: `progress.md`
+and `profile.md` are still the source of truth, and a pending checkpoint is never
+an approval.
 
+- If `learner.md` exists, read it before the project profile. Reuse its overall
+  experience, goal and preferences; do not re-ask them for a new project.
 - If `profile.md` exists, read it, `project-map.md`, and `domain-map.md` when it
   exists. When the profile's `Domain` is anything other than `software
   development` (a missing line means `software development`), read
@@ -81,11 +90,14 @@ still the source of truth, and a pending checkpoint is never an approval.
   checkpoint rather than treating it as approved.
 - Set `Learning mode: active` if the learner is resuming paused learning, and
   `Learning mode: paused` if they ask to pause in chat.
-- If onboarding is incomplete, ask only the unanswered questions.
+- If project onboarding is incomplete, ask only the unanswered project questions.
+  If the global learner profile is missing, finish it first (or seed it from an
+  older project profile) before asking project questions.
 - Missing companion files can be recreated from evidence; never invent learning
   history or overwrite existing notes.
-- If no profile exists, read [onboarding.md](onboarding.md) and run onboarding.
-  Use [state-templates.md](state-templates.md) when creating state.
+- If no project profile exists, read [onboarding.md](onboarding.md) and run
+  onboarding. Use [state-templates.md](state-templates.md) when creating state.
+  A new project reuses `learner.md` and asks only project-level questions.
 
 Invoking the `compagnon` skill again resets nothing: it resumes. If context was
 compacted and you are unsure whether a decision is pending, re-read `progress.md`

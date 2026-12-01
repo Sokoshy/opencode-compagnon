@@ -45,7 +45,7 @@ Le filtre « off » est appliqué avant tout handler. La liste autorisée en off
 
 #### `learn`
 
-`/compagnon learn hooks` envoie `hooks` comme texte. Le premier mot `learn` est retiré ; les pièces jointes (`files`, `agents`) et les skills existants sont conservés, et `compagnon` est ajouté à la fin de la liste des skills s'il n'y est pas déjà. Sans texte après `learn`, le texte original (`learn`) est renvoyé. La commande ne modifie aucun état elle-même.
+`/compagnon learn hooks` envoie `hooks` comme texte. Le premier mot `learn` est retiré ; les pièces jointes (`files`, `agents`) et les skills existants sont conservés, et `compagnon` est ajouté à la fin de la liste des skills s'il n'y est pas déjà. Sans texte après `learn`, le texte original (`learn`) est renvoyé. La commande ne modifie aucun état elle-même : si le profil global `~/.compagnon/opencode/learner.md` ou le profil projet `.compagnon/profile.md` manque, l'agent lit `onboarding.md` et crée le global puis le projet.
 
 #### `status`
 

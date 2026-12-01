@@ -5,7 +5,7 @@ le couvre. Il documente l'état de `main` ; les correctifs de review ont été
 commités au fil de l'eau (`a222fb0` → `f242527` → `a313613` sont les commits
 antérieurs).
 
-État vérifié : `bun test` → **348 pass, 0 fail, 18 fichiers** ; `bun run
+État vérifié : `bun test` → **349 pass, 0 fail, 18 fichiers** ; `bun run
 typecheck` → code de sortie 0.
 
 ## 1. Finding → correctif → test

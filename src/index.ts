@@ -612,7 +612,9 @@ export default Plugin.define({
                   }
                   const result = resetNotes(ctx.location.directory, token);
                   if (result.status === "done") {
-                    await reply(`Learning notes reset. Backup: ${result.backupDir ?? "unknown"}.`);
+                    await reply(
+                      `Learning notes reset. Backup: ${result.backupDir ?? "unknown"}. Global learner profile (learner.md) is untouched.`,
+                    );
                     return;
                   }
                   if (result.status === "stale") {

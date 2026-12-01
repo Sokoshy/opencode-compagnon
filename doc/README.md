@@ -21,6 +21,7 @@ Port OpenCode V2 de `pi-compagnon` : apprentissage par construction, checkpoints
 - **Fixes de review appliqués** sur la branche `main` : gate multi-ressources et par session, shape-check, suivi `form.created`, rapport `takeUnreported` dans `context`, filtre de location, annulation du builder, concurrence/CSP/BUILD du dashboard, sauvegarde de config et reset, tests sandboxés. Le journal détaillé est dans [06-review-fixes.md](06-review-fixes.md).
 - **Mode worktree du builder livré** (`src/worktree.ts`, config `builderWorktree: auto|on|off`, `/compagnon worktree`, `status`) : `auto` par défaut quand le profil est actif ; le builder tourne dans un worktree Git jetable, patch appliqué au main **avant** suppression du worktree ; échec d'apply → worktree + patch conservés, aucun code perdu. Cycle, invariants et limites (dépendances absentes, conflit d'apply, tree sale, concurrence) : [04](04-gate-builder-security.md) §8.8.
 - **Isolation globale par harnais livrée** : `~/.compagnon/opencode/` pour `config.json`, `deck.json` et `concepts.json` ; migration unique depuis l'ancien `~/.compagnon/` (marqueur `.migrated-opencode`, ancien dossier conservé). Le `.compagnon/` du projet reste partagé.
+- **Profil global livré** : `~/.compagnon/opencode/learner.md` (expérience, objectif global, préférences par défaut) réutilisé par tous les projets ; `.compagnon/profile.md` ne garde que le contexte projet et peut surcharger les préférences.
 
 ## Vérification rapide
 
@@ -30,7 +31,7 @@ bun run typecheck
 bun test
 ```
 
-État vérifié sur `main` : `bun run typecheck` passe et `bun test` rapporte **348 tests réussis sur 18 fichiers** (0 échec).
+État vérifié sur `main` : `bun run typecheck` passe et `bun test` rapporte **349 tests réussis sur 18 fichiers** (0 échec).
 
 ## Dépôt local
 

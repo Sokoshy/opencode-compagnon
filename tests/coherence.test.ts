@@ -39,7 +39,7 @@ mock.module(path.resolve(import.meta.dirname, "../src/dashboard-server.ts"), () 
 const { formatQuizReport } = await import("../src/capture-glue.ts");
 const { setLearningModeLine } = await import("../src/profile.ts");
 const { default: plugin } = await import("../src/index.ts");
-const { compagnonDir } = await import("../src/config.ts");
+const { compagnonDir, learnerProfilePath } = await import("../src/config.ts");
 const { addItems, createLesson, loadDeck, saveDeck } = await import("../src/deck.ts");
 
 function tmp(prefix: string): string {
@@ -307,6 +307,8 @@ function notesContent(state: string): string {
 test("reset: preview touches nothing, fingerprint resets + backs up, stale refuses", async () => {
   await withSandbox(async (project) => {
     const state = writeNotes(project);
+    fs.mkdirSync(path.dirname(learnerProfilePath()), { recursive: true });
+    fs.writeFileSync(learnerProfilePath(), "Experience: Advanced\n", "utf8");
     const before = notesContent(state);
     const mockCtx = makeCtx(project);
     await plugin.setup(mockCtx.ctx);
@@ -320,6 +322,8 @@ test("reset: preview touches nothing, fingerprint resets + backs up, stale refus
 
     await mockCtx.run("s1", `reset ${match![1]}`);
     assert.match(mockCtx.prompts.at(-1)?.text ?? "", /Learning notes reset\. Backup:/);
+    assert.match(mockCtx.prompts.at(-1)?.text ?? "", /Global learner profile \(learner\.md\) is untouched/);
+    assert.equal(fs.readFileSync(learnerProfilePath(), "utf8"), "Experience: Advanced\n");
     assert.match(fs.readFileSync(path.join(state, "profile.md"), "utf8"), /Learning mode: active/);
     assert.doesNotMatch(fs.readFileSync(path.join(state, "progress.md"), "utf8"), /old decision/);
     assert.doesNotMatch(fs.readFileSync(path.join(state, "project-map.md"), "utf8"), /old map/);

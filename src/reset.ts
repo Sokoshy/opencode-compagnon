@@ -72,10 +72,12 @@ export interface ResetResult {
 
 /**
  * Fresh note contents (port of `FRESH` in reset.py, adapted to
- * skills/compagnon/state-templates.md): learning stays active, onboarding
- * restarts from scratch (`Onboarding: incomplete` + `Onboarding reset: pending`
- * + the remaining-questions line the restore step reads), and no event of the
- * previous life survives. A new object on every call: callers may mutate it.
+ * skills/compagnon/state-templates.md): learning stays active, project
+ * onboarding restarts from scratch (`Onboarding: incomplete` + `Onboarding
+ * reset: pending` + the remaining-questions line the restore step reads), and
+ * no event of the previous life survives. The global learner profile
+ * (`learner.md`) is deliberately NOT part of the project reset. A new object
+ * on every call: callers may mutate it.
  */
 export function freshTemplates(): Record<string, string> {
   return {
@@ -86,7 +88,7 @@ export function freshTemplates(): Record<string, string> {
       "Onboarding: incomplete",
       "Onboarding reset: pending",
       "",
-      "Remaining onboarding: project situation, programming experience, stack familiarity, goals, and preferences.",
+      "Remaining onboarding: project situation, stack familiarity, project goal, and domain.",
       "",
     ].join("\n"),
     "progress.md": "# Learning Progress\n\nNo learning events recorded yet.\n",

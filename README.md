@@ -15,7 +15,7 @@ Le plugin fournit :
 
 - Phases 0 à 8 livrées.
 - `bun run typecheck` : OK.
-- `bun test` : **348 pass, 0 fail, 18 fichiers**.
+- `bun test` : **349 pass, 0 fail, 18 fichiers**.
 
 ## Installation
 
@@ -60,8 +60,10 @@ bun test
 
 | Où | Quoi |
 |---|---|
-| ``<projet>/.compagnon/`` | `profile.md`, `progress.md`, `project-map.md`, `backups/` — partagé par le projet |
-| `~/.compagnon/opencode/` | `config.json`, `deck.json`, `concepts.json` — global à OpenCode |
+| `~/.compagnon/opencode/` | `learner.md` (profil global), `config.json`, `deck.json`, `concepts.json` — global à OpenCode |
+| ``<projet>/.compagnon/`` | `profile.md` (profil projet), `progress.md`, `project-map.md`, `backups/` — local au projet |
+
+Le profil global `learner.md` contient l'expérience, l'objectif global et les préférences par défaut ; il est réutilisé par tous les projets. Le profil projet contient la situation, la stack, la familiarité avec le code, le scope et le domaine. Les préférences globales peuvent être surchargées dans un projet. Comme le deck, `learner.md` est isolé par harnais : pour partager le profil entre OpenCode et Pi, synchronise les deux fichiers manuellement.
 
 L'état global est isolé de `pi-compagnon` (`~/.compagnon/pi/`). Au premier démarrage, `config.json`, `deck.json` et `concepts.json` sont copiés une seule fois depuis l'ancien `~/.compagnon/`, qui reste intact. Le `.compagnon/` du projet reste partagé : même apprenant, un harnais à la fois.
 

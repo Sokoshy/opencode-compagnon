@@ -45,6 +45,7 @@ Conséquences :
 
 ```text
 ~/.compagnon/opencode/
+  learner.md               # profil global : expérience, objectif, préférences
   config.json              # réglages globaux
   deck.json                # UN deck SM-2 global, tous projets confondus
   concepts.json            # niveaux de concepts dérivés du deck
@@ -53,6 +54,8 @@ Conséquences :
 ```
 
 `compagnonDir()` vaut `~/.compagnon/opencode` ; ce n'est **pas** le `.compagnon/` du projet.
+
+Le profil est en deux couches : `learner.md` est **global au harnais** (expérience, objectif global, préférences par défaut), tandis que `.compagnon/profile.md` est **local au projet** (situation, stack, codebase, scope, domaine, objectif projet). L'onboarding remplit le global une fois, puis chaque projet ne pose que ses questions ; le profil projet peut surcharger les préférences globales. `/compagnon reset` ne touche jamais `learner.md`. Comme le deck, `learner.md` est propre à OpenCode : le partage avec Pi se fait par sync manuelle.
 
 Migration : au premier `loadConfig()`, si `~/.compagnon/opencode/` n'existe pas, `config.json`, `deck.json` et `concepts.json` de l'ancien emplacement partagé `~/.compagnon/` sont copiés une seule fois dans le dossier hôte (dossier temporaire + `rename`), puis un marqueur `.migrated-opencode` est écrit. L'ancien dossier n'est jamais supprimé ; il sert de graine et de sauvegarde. Une suppression volontaire de `~/.compagnon/opencode/` ne rejoue pas la migration.
 

@@ -1,13 +1,41 @@
 # Local state templates
 
-Create only these three files — plus `domain-map.md`, and only for a
-non-software `Domain` — in the chosen project's `.compagnon/`, or its existing
-legacy `.sensible-vibes/` when resuming. Use the directory selected by SKILL.md.
+There are two profiles:
+
+- **global** `learner.md`, in the global state directory (the restore message
+  gives the exact path): overall experience, overall goal and default
+  preferences. It is shared by every project of this harness;
+- **project** `.compagnon/profile.md`: project situation, stack, codebase
+  familiarity, learning scope, domain and an optional project goal.
+
+Create these project files — plus `domain-map.md`, and only for a non-software
+`Domain` — in the chosen project's `.compagnon/`, or its existing legacy
+`.sensible-vibes/` when resuming. Use the directory selected by SKILL.md. The
+global `learner.md` never lives in `.compagnon/`.
+
 Replace bracketed values with actual evidence or "Not specified." Keep the two
 status lines unformatted and near the top; the restore step reads them.
 Do not replace existing state with a fresh template.
 
-## profile.md
+## learner.md (global)
+
+```markdown
+# Learner Profile (global)
+
+Experience: [Beginner / Intermediate / Advanced, or Not specified]
+Primary goal: [overall learning goal]
+
+## Preferences
+Checkpoint frequency: Normal
+Question style: Open-ended
+Implementation style: AI writes code
+```
+
+Write it once and update it in place. Never put project-specific details here.
+The project profile may override `Checkpoint frequency`, `Question style` or
+`Implementation style`; absence means inherit the global value.
+
+## profile.md (project)
 
 ```markdown
 # Learner Profile
@@ -21,19 +49,18 @@ Building: [project purpose]
 Codebase familiarity: [answer]
 Learning scope: [entire system / parts we touch / mixed]
 
-## Experience
-Overall programming: [Beginner / Intermediate / Advanced, or Not specified]
+## Stack
 Stack familiarity: [per-technology levels if given; otherwise Not specified]
 
-## Goals
-Primary: [answer]
-Capability goal: [optional answer]
+## Goal
+Project goal: [optional; inherits the global goal when omitted]
 
 ## Preferences
 Domain: software development
-Checkpoint frequency: Normal
-Question style: Open-ended
-Implementation style: AI writes code
+# Optional project overrides:
+# Checkpoint frequency: ...
+# Question style: ...
+# Implementation style: ...
 
 ## Strong Concepts
 No demonstrated understanding recorded yet.
@@ -45,19 +72,21 @@ None recorded yet.
 None recorded yet.
 ```
 
-While onboarding is incomplete, write `Onboarding: incomplete` and one short
-`Remaining onboarding: [questions still open]` line directly under the status lines;
-remove both the list and the marker when setup completes. `Learning mode` is
-`active` or `paused` and nothing else on that line.
+While project onboarding is incomplete, write `Onboarding: incomplete` and one
+short `Remaining onboarding: [project questions still open]` line directly under
+the status lines; remove both the list and the marker when setup completes.
+`Learning mode` is `active` or `paused` and nothing else on that line.
 
-Keep the profile a compact snapshot of the current state: update entries in place,
-consolidate repeats, and never append a history. Understanding that belongs to a
-learning event goes in `progress.md`, not here. Moving a concept into Strong
-Concepts or Developing Concepts must follow demonstrated evidence, not self-report.
+Keep the project profile a compact snapshot of the current state: update entries
+in place, consolidate repeats, and never append a history. Understanding that
+belongs to a learning event goes in `progress.md`, not here. Moving a concept
+into Strong Concepts or Developing Concepts must follow demonstrated evidence,
+not self-report.
 
 `Domain` names what the learner is building in: `software development` by default,
-or their own words for it (`fiction writing`, `music`, a board game). Keep it with
-the preferences, update it in place when they change what they are building, and
+or their own words for it (`fiction writing`, `music`, a board game). It is the
+field of the artifact, not the learning topic. Keep it with the project
+preferences, update it in place when they change what they are building, and
 read a missing line as `software development` so older notes need no rewrite. When
 it is not software development, read the package's `reference/domain-lexicon.md`
 before the next checkpoint and speak in the domain's terms: SKILL.md says where

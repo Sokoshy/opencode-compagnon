@@ -1,9 +1,10 @@
 # Onboarding
 
 Guide one step at a time. Reuse answers already given; don't dump a questionnaire.
-If the profile says `Onboarding reset: pending`, reuse only answers given after
-that reset. Keep that marker while onboarding is incomplete; remove it on completion.
-Don't restore previous preferences or understanding from conversation or backups.
+If the project profile says `Onboarding reset: pending`, reuse only answers given
+after that reset. Keep that marker while project onboarding is incomplete; remove
+it on completion. Don't restore previous preferences or understanding from
+conversation or backups.
 
 Ask each onboarding choice with the `question` tool when it is available
 in your tool set: one question per call, 2–4 short numbered options with brief
@@ -21,7 +22,39 @@ the design; AI writes the agreed implementation. Suggestions aren't an automatic
 step. Notes live in `.compagnon/`. Recommend ignoring that directory in Git. Don't
 change `.gitignore` unless requested; announce the edit first if they ask for it.
 
-## Project
+There are two profiles:
+
+- the **global learner profile** `learner.md` in the global state directory (the
+  restore message gives the exact path). It holds overall experience, the overall
+  goal and default preferences, and is reused by every project of this harness;
+- the **project profile** `.compagnon/profile.md`. It holds the project situation,
+  stack, codebase familiarity, learning scope, domain and an optional project goal.
+
+## 1. Global learner profile
+
+Read `learner.md` when it exists and reuse it; do not ask the global questions
+again. If it is missing but the project profile already has global fields
+(`## Experience`, a primary goal, or `## Preferences`), seed `learner.md` from
+those answers once — do not invent, do not re-ask what is already written.
+After seeding, remove the duplicated global fields from the project profile
+(keep `## Project`, `## Stack`, `Domain`, `## Goal`, and project-specific
+overrides) so `learner.md` is the single source for global values.
+
+Otherwise ask, one question per reply:
+
+- Overall programming experience: Beginner / Intermediate / Advanced.
+- Overall learning goal: free text, e.g. "learn JavaScript with Full Stack Open".
+  This is the goal across projects, not the goal of the current build.
+- Preferences, one question with two options:
+  - `1. Use defaults` — Normal checkpoints, open-ended reasoning, AI writes code.
+  - `2. Customize` — Adjust checkpoint frequency, question style, or who writes
+    the code (asked separately).
+
+If they skip, use defaults and `Not specified` for unknown answers. Write
+`learner.md` with state-templates.md. This file is global: never put project
+details in it, and never create it inside `.compagnon/`.
+
+## 2. Project
 
 Unless already answered, first ask "What are we doing?" with these options:
 `1. New project`, `2. Existing repo`, `3. Known project`. Don't infer the answer
@@ -37,46 +70,40 @@ from an empty folder. Wait for each answer before the next question.
 - **Known:** Ask architecture familiarity if unknown. Inspect enough to maintain the
   map, without unnecessary introductory teaching.
 
-## Learner
+Then ask only project-level questions:
 
-Ask only what's unknown, one question at a time:
+- Stack: which technologies this project uses. Defer if not chosen yet; mark
+  `Not specified`.
+- Stack familiarity: Beginner / Intermediate / Advanced per technology, or a short
+  free-text list. Existing levels remain valid: New means Beginner; Some experience
+  or Comfortable mean Intermediate. Don't repeat onboarding just to update a label.
+- Project goal (optional): what this project should achieve. If it is the same as
+  the global goal, omit it or write `Inherits global goal`.
+- Domain: "What are you building in? — e.g. fiction writing, music, software".
+  Ask it as free text, never as a picker and never as a blocker: accept any
+  wording, and use `software development` when they skip it or when "Building:"
+  already says it unmistakably (a novel, an album, a roguelike). This is the field
+  of the artifact, not the learning topic. Save the answer as the `Domain` line of
+  `profile.md`; they can change it later in chat.
+  When the answer is not software development, read the package's
+  `../../reference/domain-lexicon.md` before the first checkpoint and create
+  `domain-map.md` as described in state-templates.md. The checkpoint names, the
+  `question` contract, the gate and the validation loop stay as they are.
+- Preferences override (optional): if the learner wants a different checkpoint
+  frequency, question style or implementation style for this project, write those
+  lines in the project profile. Otherwise leave them out: the global preferences
+  apply. Don't ask this by default; only when the learner asks to customize this
+  project.
 
-- Programming experience: Beginner / Intermediate / Advanced.
-- Stack familiarity: Beginner / Intermediate / Advanced. Defer if
-  there is no chosen stack; accept per-technology details in free text.
-  Existing levels remain valid: New means Beginner; Some experience or Comfortable
-  mean Intermediate. Don't repeat onboarding just to update a label.
-- Goal: for a beginner starting a new project, default to understanding the project
-  end to end unless they already gave another goal. Say "I'll guide you through
-  how this project works end to end as we build it." Record this as a default;
-  don't ask them to define a learning or capability goal. They can change it later.
-  For other learners, ask about their learning focus only if it isn't already clear.
-- Preferences, one question with two options:
-  - `1. Use defaults` — Reason through each meaningful decision first; AI writes code.
-  - `2. Customize` — Adjust frequency, question style, or who writes the code.
-
-Defaults means Normal checkpoints and open-ended reasoning; finish setup immediately.
-Customize asks frequency (Light / Normal / Frequent), reasoning style (Open-ended /
-Multiple choice / Mixed), and coding preference (AI writes / A mix / More hands-on),
-each as a separate question. Reasoning style doesn't change setup choices. A
-longer-term capability goal is optional; don't add a separate question if their goal
-already covers it.
-
-One optional question comes after the preferences step — and after the style
-questions when they customize: "What are you building in? — e.g. fiction writing,
-music, software". Ask it as free text, never as a picker and never as a blocker:
-accept any wording, and use `software development` when they skip it or when
-"Building:" already says it unmistakably (a novel, an album, a roguelike). Save the
-answer as the `Domain` line of `profile.md`; they can change it later in chat.
-When the answer is not software development, read the package's
-`../../reference/domain-lexicon.md` before the first checkpoint and create
-`domain-map.md` as described in state-templates.md. The checkpoint names, the
-`question` contract, the gate and the validation loop stay as they are.
+## 3. Save and start
 
 If they want to skip setup, use defaults, mark unknown answers `Not specified`, and
 proceed. Create `.compagnon/` if it doesn't exist yet (at the Git root, or the current
-directory without Git), save the known answers there with state-templates.md, and keep
-`Onboarding: incomplete` plus a short Remaining onboarding list between turns. Mark
-complete when ready.
-Self-reported experience isn't demonstrated understanding. Summarize preferences
-in one sentence, then begin the build task with the learning loop in behavior.md.
+directory without Git), write the project profile with state-templates.md, and keep
+`Onboarding: incomplete` plus a short `Remaining onboarding:` list of project
+questions between turns. Mark complete when ready.
+
+The global `learner.md` is not reset by `/compagnon reset`; that command only resets
+the project notes. Self-reported experience isn't demonstrated understanding.
+Summarize preferences in one sentence, then begin the build task with the learning
+loop in behavior.md.

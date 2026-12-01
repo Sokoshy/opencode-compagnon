@@ -31,7 +31,7 @@
 import fs from "node:fs";
 
 import { conceptsFilePath, deriveConcepts, loadDeck } from "./deck.ts";
-import { compagnonDir } from "./config.ts";
+import { compagnonDir, learnerProfilePath } from "./config.ts";
 
 /** `customType` used for the invisible restore message (doc/03, doc/09). */
 export const RESTORE_CUSTOM_TYPE = "compagnon-restore";
@@ -154,6 +154,10 @@ export function buildRestoreMessage(
     "pi-compagnon is active for this project. Before responding or coding, " +
     "read the Learn guide and the behavior instructions it references " +
     `(SKILL.md links behavior.md):\n${guide}\n\n` +
+    `Global learner profile: ${learnerProfilePath()}\n` +
+    "Read it first when it exists: overall experience, overall goal and default " +
+    "preferences. The project profile below overrides project-specific fields and " +
+    "may override preferences.\n" +
     `State directory: ${state}\n` +
     "Read profile.md and project-map.md there. Search the entire progress.md " +
     "for pending decisions, then read their complete sections and the topics " +

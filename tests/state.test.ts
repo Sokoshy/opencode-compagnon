@@ -33,6 +33,7 @@ import {
   configFilePath,
   defaultConfig,
   compagnonDir,
+  learnerProfilePath,
   legacyCompagnonDir,
   loadConfig,
   normalizeConfig,
@@ -408,6 +409,18 @@ test("malformed inputs exit cleanly", (t) => {
 // Restoration message: pointers only, stable size, pending decisions
 // ---------------------------------------------------------------------------
 
+test("restore message points at the global learner profile", (t) => {
+  const home = tempHome(t);
+  const message = buildRestoreMessage("/proj/.compagnon", SKILL_DIR);
+  assert.ok(
+    message.includes(
+      `Global learner profile: ${path.join(home, ".compagnon", HOST_DIR_NAME, "learner.md")}`,
+    ),
+    message,
+  );
+  assert.ok(message.includes("Read profile.md and project-map.md"), "project pointers stay intact");
+});
+
 test("incomplete onboarding survives a restart", (t) => {
   const { project } = projectFixture(t);
   const state = writeState(project);
@@ -526,6 +539,7 @@ test("config: defaults when the file is absent", (t) => {
   const home = tempHome(t);
   assert.equal(compagnonDir(), path.join(home, ".compagnon", HOST_DIR_NAME));
   assert.equal(configFilePath(), path.join(home, ".compagnon", HOST_DIR_NAME, "config.json"));
+  assert.equal(learnerProfilePath(), path.join(home, ".compagnon", HOST_DIR_NAME, "learner.md"));
   assert.deepEqual(defaultConfig(), {
     level: 1,
     gate: "off",
