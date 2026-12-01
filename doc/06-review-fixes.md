@@ -1,11 +1,11 @@
 # 06 — Journal des fixes de review
 
 Ce journal relie chaque finding de review au correctif appliqué et au test qui
-le couvre. Il documente la branche `fix/review-findings` ; les correctifs sont
-réunis dans le commit de fix de cette branche (`a222fb0` → `f242527` →
-`a313613` sont les commits antérieurs).
+le couvre. Il documente l'état de `main` ; les correctifs de review ont été
+commités au fil de l'eau (`a222fb0` → `f242527` → `a313613` sont les commits
+antérieurs).
 
-État vérifié : `bun test` → **319 pass, 0 fail, 16 fichiers** ; `bun run
+État vérifié : `bun test` → **347 pass, 0 fail, 18 fichiers** ; `bun run
 typecheck` → code de sortie 0.
 
 ## 1. Finding → correctif → test

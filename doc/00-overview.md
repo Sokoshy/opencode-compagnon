@@ -14,7 +14,7 @@ Les détails de chaque brique sont dans les documents spécialisés : [01-archit
 
 ## Cible technique
 
-- Dépôt : `Plugins/compagnon`, paquet `opencode-compagnon` (`0.1.0`), branche `fix/review-findings`.
+- Dépôt : `Sokoshy/opencode-compagnon`, paquet `opencode-compagnon` (`0.1.0`), branche `main`.
 - Point d'entrée : `src/index.ts`, `Plugin.define({ id: "compagnon", setup })`.
 - SDK : `@opencode/plugin` (`^2.0.7`, résolu en `2.4.3` dans l'installation constatée) est la seule dépendance runtime.
 - Langage : TypeScript strict, modules ESNext, imports `.ts` directs (`tsconfig.json`, `noEmit`).

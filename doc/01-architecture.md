@@ -2,7 +2,7 @@
 
 > Document d'architecture du package `opencode-compagnon`. Il décrit le rôle des modules, l'ordre réel de `setup(ctx)`, les flux de données et les invariants structurants. Les détails des commandes, de l'état, du gate et des tests sont renvoyés aux documents 02 à 06.
 
-Sources lues : `package.json`, tous les fichiers `src/*.ts`, `tests/*.test.ts` et les types installés de `@opencode/plugin` (version 2.4.3). Le code de la branche `fix/review-findings` fait foi.
+Sources lues : `package.json`, tous les fichiers `src/*.ts`, `tests/*.test.ts` et les types installés de `@opencode/plugin` (version 2.4.3). Le code de la branche `main` fait foi.
 
 ## 1. Vue d'ensemble
 

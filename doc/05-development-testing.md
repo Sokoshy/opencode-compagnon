@@ -1,10 +1,10 @@
 # 05 — Développement, tests et vérification
 
-> Portée : branche `fix/review-findings`, package `opencode-compagnon` `0.1.0`.
+> Portée : branche `main`, package `opencode-compagnon` `0.1.0`.
 > Le commit source est `a222fb0` (`feat: port pi-compagnon to OpenCode V2`) ;
 > les commits `f242527` (documentation) et `a313613` (tests sandbox) le
-> complètent. Les correctifs de review sont dans l'arbre de travail, non
-> commités. En cas d'écart entre ce document et le code, le code fait foi.
+> complètent. Les correctifs de review sont commités sur `main`. En cas
+> d'écart entre ce document et le code, le code fait foi.
 >
 > Les autres documents couvrent l'architecture ([01](01-architecture.md)), les
 > commandes et outils ([02](02-commands-tools-question.md)), l'état, la capture
@@ -115,7 +115,7 @@ cd /home/sokoslay/Documents/Projects/Opencode/Plugins/compagnon
 | `bun test` | exécute toute la suite | `347 pass`, `0 fail`, `18 files` |
 | `bun test tests/gate.test.ts` | exécute un seul fichier | passe selon le fichier ciblé |
 
-Résultat vérifié sur `fix/review-findings` :
+Résultat vérifié sur `main` :
 
 ```text
 $ bun run typecheck
@@ -347,20 +347,18 @@ ad hoc important le plugin sans mock de `node:os` : `learning.ts` calcule
 | Élément | Valeur |
 |---|---|
 | Dépôt | `/home/sokoslay/Documents/Projects/Opencode/Plugins/compagnon` |
-| Branche | `fix/review-findings` |
+| Branche | `main` |
 | Commit source | `a222fb0` — `feat: port pi-compagnon to OpenCode V2` (2026-11-30 18:49:27 +0100) |
 | Documentation | `f242527` — `docs: add project documentation` (2026-11-30 20:04:31 +0100) |
 | Tests sandbox | `a313613` — `test: sandbox scaffold home` (2026-11-30 20:35:17 +0100) |
-| Correctifs de review | commit de fix sur la branche `fix/review-findings` (`src/`, `tests/`, documentation, skills, `package.json`) |
+| Correctifs de review | commits sur `main` (`src/`, `tests/`, documentation, skills, `package.json`) |
 | Racine | `a222fb0` est le commit racine |
-| Remote | aucun (`git remote -v` vide) |
-| Ignorés | `node_modules/`, `*.log`, `.DS_Store` (`.gitignore`) |
+| Remote | `github.com/Sokoshy/opencode-compagnon` |
+| Ignorés | `node_modules/`, `*.log`, `.DS_Store`, `.compagnon/` (`.gitignore`) |
 | Shim | `Plugins/.opencode/plugins/compagnon.ts`, **hors** du dépôt |
 
-La branche `fix/review-findings` part de `a313613` ; les modifications de review
-sont présentes dans l'arbre de travail et ne doivent pas être attribuées aux
-commits ci-dessus. Le journal [06-review-fixes.md](06-review-fixes.md) documente
-chaque correctif et son test.
+Le journal [06-review-fixes.md](06-review-fixes.md) documente chaque correctif
+et son test.
 
 ## 8. Limites connues et non-faits
 

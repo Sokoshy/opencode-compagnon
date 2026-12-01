@@ -1,6 +1,13 @@
 {
   "name": "opencode-compagnon",
   "version": "0.1.0",
+  "description": "OpenCode V2 plugin: learn by building, checkpoints, SM-2 deck, local dashboard, permission gate.",
+  "license": "MIT",
+  "keywords": ["opencode", "plugin", "learning", "sm-2", "dashboard"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Sokoshy/opencode-compagnon.git"
+  },
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
