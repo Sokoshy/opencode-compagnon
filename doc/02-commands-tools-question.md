@@ -25,7 +25,7 @@ Elle est toujours enregistrée, même quand la session est « off ». La sous-co
 | `/compagnon level 0..5` | Change le niveau du dial et synchronise le mode. | `~/.compagnon/config.json` (`level`), sauvegarde atomique. | Ignoré silencieusement. |
 | `/compagnon mode sidecar\|inline\|light\|off` | Change le mode et synchronise le niveau. | `~/.compagnon/config.json` (`mode`), sauvegarde atomique. | Ignoré silencieusement. |
 | `/compagnon model <provider/model[#variant]>\|inherit` | Change le modèle du builder. | `~/.compagnon/config.json` (`builderModel`), sauvegarde atomique. | Ignoré silencieusement. |
-| `/compagnon worktree on\|off` | Active/désactive le mode worktree du builder (run dans un worktree Git jetable, patch appliqué au main). | `~/.compagnon/config.json` (`builderWorktree`), sauvegarde atomique. | Ignoré silencieusement. |
+| `/compagnon worktree auto\|on\|off` | Règle le mode worktree du builder (`auto` = profil actif seulement). | `~/.compagnon/config.json` (`builderWorktree`), sauvegarde atomique. | Ignoré silencieusement. |
 | `/compagnon ship [minutes] <raison>` | Désarme temporairement le gate de la session pendant `minutes` (défaut 10, plafond 24 h) avec une raison obligatoire. | Mémoire seulement (`shipUntil`, `shipReason` de la session). | Ignoré silencieusement. |
 | `/compagnon pause` | Écrit `Learning mode: paused` dans le `profile.md` du projet. | Projet : `.compagnon/profile.md`. | Ignoré silencieusement. |
 | `/compagnon resume` | Écrit `Learning mode: active`, puis envoie un rappel synthétique pour re-présenter un checkpoint en attente. | Projet : `profile.md` ; rappel `ctx.session.synthetic` (`compagnon-resume`). | Ignoré silencieusement. |
@@ -57,7 +57,7 @@ La réponse contient, dans cet ordre :
 - `dashboard off`, `dashboard active at <url>`, ou `dashboard active at <url> (detached — owned by another session)` ;
 - `state <dir|none> (active|inactive)`, `pending no` ou `pending yes (pending decision)` ;
 - `builder model <provider/model[#variant]|parent>` ;
-- `worktree on|off` (mode worktree du builder) ;
+- `worktree auto|on|off` (mode worktree du builder) ;
 - `mode <mode>`, `level <n> (<nom>)`.
 
 Le répertoire d'état est découvert à chaque appel par `discoverStateDir(ctx.location.directory)`. Le profil est actif si `profileIsActive` accepte le fichier ; une décision est pendante si `progress.md` contient un titre `##` commençant par `Pending` (insensible à la casse), par exemple `## Pending decision`.
@@ -132,17 +132,17 @@ compagnon model: unknown variant — mistral/mistral-large-4#nope.
 
 Si la sauvegarde échoue, l'ancienne valeur est restaurée et la commande répond `compagnon model: not saved.` Le modèle est lu à chaque run : aucun `/reload` n'est nécessaire.
 
-#### `worktree on|off`
+#### `worktree auto|on|off`
 
 Valeurs acceptées : `on` et `off`, insensibles à la casse. Toute autre valeur répond :
 
 ```text
-compagnon worktree: usage — /compagnon worktree on|off.
+compagnon worktree: usage — /compagnon worktree auto|on|off.
 ```
 
-`on` écrit `builderWorktree: true` dans `config.json` : le prochain run du builder s'exécutera dans un worktree Git jetable. `off` rétablit le défaut (`false`) : le builder travaille directement dans le répertoire de la session. La commande répond `compagnon worktree: on.` ou `compagnon worktree: off.` Si la sauvegarde échoue, l'ancienne valeur est restaurée et la commande répond `compagnon worktree: not saved.` Comme `builderModel`, la valeur est lue à chaque run : aucun `/reload` n'est nécessaire.
+`auto` (défaut) active le worktree uniquement quand le profil d'apprentissage est actif, que la session n'est pas off et que `mode` n'est pas off ; un profil `paused` ou absent retombe sur le main. `on` force le worktree, `off` force le main. La commande répond `compagnon worktree: auto|on|off.` Si la sauvegarde échoue, l'ancienne valeur est restaurée et la commande répond `compagnon worktree: not saved.` Comme `builderModel`, la valeur est lue à chaque run : aucun `/reload` n'est nécessaire.
 
-`worktree on` ne lance rien et ne touche ni au gate ni au budget : c'est un réglage du cycle du builder (détail du cycle, des échecs et des invariants : [04](04-gate-builder-security.md) §8.8). `status` affiche `worktree on|off`.
+`worktree` ne lance rien et ne touche ni au gate ni au budget : c'est un réglage du cycle du builder (détail du cycle, des échecs et des invariants : [04](04-gate-builder-security.md) §8.8). `status` affiche `worktree auto (on|off)`, `worktree on` ou `worktree off`.
 
 #### `ship [minutes] <raison>`
 

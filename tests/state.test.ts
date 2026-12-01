@@ -529,7 +529,7 @@ test("config: defaults when the file is absent", (t) => {
     gate: "off",
     mode: "sidecar",
     builderModel: "",
-    builderWorktree: false,
+    builderWorktree: "auto",
     dashboard: { port: DEFAULT_PORT },
   });
   assert.deepEqual(loadConfig(), defaultConfig());
@@ -553,7 +553,7 @@ test("config: corrupt or partial files keep per-field defaults", (t) => {
     gate: "on",
     mode: "sidecar",
     builderModel: "",
-    builderWorktree: false,
+    builderWorktree: "auto",
     dashboard: { port: 5000 },
   });
 
@@ -573,7 +573,7 @@ test("config: save is atomic, creates the directory and round-trips", (t) => {
     gate: "on" as const,
     mode: "inline" as const,
     builderModel: "mistral/mistral-large-4#high",
-    builderWorktree: true,
+    builderWorktree: "on" as const,
     dashboard: { port: 4800 },
   };
   assert.equal(saveConfig(wanted), true);
@@ -605,22 +605,26 @@ test("config: a UTF-8 BOM is ignored on load", (t) => {
   assert.equal(loaded.gate, "on");
 });
 
-test("config: builderWorktree defaults to false, keeps booleans only, round-trips", (t) => {
+test("config: builderWorktree defaults to auto, maps legacy booleans, round-trips", (t) => {
   const home = tempHome(t);
-  assert.equal(defaultConfig().builderWorktree, false);
-  assert.equal(normalizeConfig({ builderWorktree: true }).builderWorktree, true);
-  assert.equal(normalizeConfig({ builderWorktree: false }).builderWorktree, false);
-  // Anything non-boolean keeps the default.
-  for (const bad of ["on", "off", 1, 0, null, [], {}]) {
-    assert.equal(normalizeConfig({ builderWorktree: bad }).builderWorktree, false, JSON.stringify(bad));
+  assert.equal(defaultConfig().builderWorktree, "auto");
+  assert.equal(normalizeConfig({ builderWorktree: "auto" }).builderWorktree, "auto");
+  assert.equal(normalizeConfig({ builderWorktree: "on" }).builderWorktree, "on");
+  assert.equal(normalizeConfig({ builderWorktree: "off" }).builderWorktree, "off");
+  // Legacy boolean configs keep their meaning.
+  assert.equal(normalizeConfig({ builderWorktree: true }).builderWorktree, "on");
+  assert.equal(normalizeConfig({ builderWorktree: false }).builderWorktree, "off");
+  // Anything else keeps the default.
+  for (const bad of [1, 0, null, [], {}, "maybe"]) {
+    assert.equal(normalizeConfig({ builderWorktree: bad }).builderWorktree, "auto", JSON.stringify(bad));
   }
   // Round-trip through disk.
-  assert.equal(updateConfig({ builderWorktree: true }), true);
-  assert.equal(loadConfig().builderWorktree, true);
+  assert.equal(updateConfig({ builderWorktree: "on" }), true);
+  assert.equal(loadConfig().builderWorktree, "on");
   const file = path.join(home, ".compagnon", "config.json");
-  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).builderWorktree, true);
-  assert.equal(updateConfig({ builderWorktree: false }), true);
-  assert.equal(loadConfig().builderWorktree, false);
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).builderWorktree, "on");
+  assert.equal(updateConfig({ builderWorktree: "off" }), true);
+  assert.equal(loadConfig().builderWorktree, "off");
 });
 
 test("config: updateConfig patches and reports a failed save", (t) => {

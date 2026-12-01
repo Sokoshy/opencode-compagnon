@@ -594,7 +594,7 @@ commandes Git fixes via `execFileSync` (jamais de shell, jamais de commande
 construite depuis une entrée du modèle).
 
 Le périmètre d'écriture du builder dépend du réglage `builderWorktree`
-(`/compagnon worktree on|off`, défaut `off`) :
+(`/compagnon worktree auto|on|off`, défaut `auto`) :
 
 - **off (défaut)** : l'enfant travaille dans `cwd`, le répertoire de la session
   parente ;
@@ -776,9 +776,10 @@ Aucun point d'entrée ne throw :
 
 | Surface | Valeur |
 |---|---|
-| Config | `builderWorktree` (booléen, défaut **`false`**) dans `~/.compagnon/config.json` |
-| Commande | `/compagnon worktree on\|off` — sauvegarde atomique, lue à chaque run |
-| `status` | affiche `worktree on\|off` |
+| Config | `builderWorktree: "auto" \| "on" \| "off"` (défaut **`auto`**) dans `~/.compagnon/config.json` |
+| Commande | `/compagnon worktree auto\|on\|off` — sauvegarde atomique, lue à chaque run |
+| `status` | affiche `worktree auto (on\|off)`, `worktree on` ou `worktree off` |
+| `auto` | worktree seulement si profil actif, session non off et `mode` non off ; `paused`/absent → main |
 | Session off | sous-commande ignorée comme `model` ou `ship` |
 
 Sans le mode, tout ce qui précède s'applique tel quel : l'enfant travaille
@@ -996,7 +997,7 @@ une limite documentée.
 | Pré-exemption shell identique à `decide` | ✅ | `bashExemptWithoutBudget` partagé |
 | Message de deny sans secret | ⚠️ | 200 chars de commande inclus |
 | Rapport builder non injectable | ⚠️ | étiquette DATA, pas de garantie |
-| Worktree opt-in, défaut off | ✅ | `builderWorktree: false` ; `/compagnon worktree on\|off` ; `status` l'affiche |
+| Worktree `auto` par défaut, override on/off | ✅ | `builderWorktree: "auto"` ; `/compagnon worktree auto\|on\|off` ; `status` l'affiche |
 | Apply au main **avant** suppression du worktree | ✅ | cycle §8.8 ; suppression seulement après apply réussi |
 | Échec d'apply → worktree + patch conservés | ✅ | chemins dans le rapport ; aucun code perdu |
 | Builder échoué sans changement → worktree supprimé | ✅ | conservé s'il a écrit (§8.8) |

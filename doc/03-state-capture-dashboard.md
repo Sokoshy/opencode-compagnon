@@ -56,7 +56,7 @@ Conséquences :
 
 `config.json` :
 
-- défauts : `level: 1`, `gate: "off"`, `mode: "sidecar"`, `builderModel: ""`, `builderWorktree: false`, `dashboard.port: 4747` ;
+- défauts : `level: 1`, `gate: "off"`, `mode: "sidecar"`, `builderModel: ""`, `builderWorktree: "auto"`, `dashboard.port: 4747` ;
 - chargement tolérant : fichier absent, illisible, JSON invalide ou champ hors type/plage → défaut **champ par champ** ; un BOM UTF-8 est retiré ;
 - sauvegarde atomique : fichier temporaire voisin, `fsync`, `rename`, permissions `0600`, nettoyage du temporaire en cas d'échec ; `saveConfig` retourne `false` au lieu de lever ;
 - `config.gate` est inerte : il est recopié lors d'une sauvegarde complète mais n'alimente jamais l'état runtime du gate.

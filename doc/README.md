@@ -8,7 +8,7 @@ Port OpenCode V2 de `pi-compagnon` : apprentissage par construction, checkpoints
 |---|---|
 | [00-overview.md](00-overview.md) | But, cible technique, arborescence réelle, chargement, démarrage, tableau des phases et limites connues. |
 | [01-architecture.md](01-architecture.md) | Découpage de `src/`, rôles des modules purs et des gluons, flux `setup` → hooks/événements → cleanup. |
-| [02-commands-tools-question.md](02-commands-tools-question.md) | Commande `/compagnon` et sous-commandes (dont `worktree on\|off`), outils `compagnon_*`, contrat de `question` et règle d'approbation exacte. |
+| [02-commands-tools-question.md](02-commands-tools-question.md) | Commande `/compagnon` et sous-commandes (dont `worktree auto\|on\|off`), outils `compagnon_*`, contrat de `question` et règle d'approbation exacte. |
 | [03-state-capture-dashboard.md](03-state-capture-dashboard.md) | Découverte de `.compagnon/`, restauration, capture de tour, deck/concepts SM-2 et dashboard HTTP local. |
 | [04-gate-builder-security.md](04-gate-builder-security.md) | Gate deny-only par session, exemptions de chemins, analyse bash, shape-check des niveaux ≥ 3, builder subagent (mode main ou worktree) et invariants de sécurité. |
 | [05-development-testing.md](05-development-testing.md) | Prérequis Bun/TypeScript, lancement des tests et du typecheck, conventions, état Git et checklist de vérification. |
@@ -19,7 +19,7 @@ Port OpenCode V2 de `pi-compagnon` : apprentissage par construction, checkpoints
 - **Phases 0 à 8 livrées** : socle plugin, restauration, `question`, outils d'apprentissage, gate, capture, builder, dashboard, off/on.
 - **Phase 9 (TUI) non faite** : aucune interface terminal dédiée dans ce dépôt.
 - **Fixes de review appliqués** sur la branche `fix/review-findings` : gate multi-ressources et par session, shape-check, suivi `form.created`, rapport `takeUnreported` dans `context`, filtre de location, annulation du builder, concurrence/CSP/BUILD du dashboard, sauvegarde de config et reset, tests sandboxés. Le journal détaillé est dans [06-review-fixes.md](06-review-fixes.md).
-- **Mode worktree du builder livré** (`src/worktree.ts`, config `builderWorktree`, `/compagnon worktree on|off`, `status`) : le builder tourne dans un worktree Git jetable, patch appliqué au main **avant** suppression du worktree ; échec d'apply → worktree + patch conservés, aucun code perdu. Cycle, invariants et limites (dépendances absentes, conflit d'apply, tree sale, concurrence) : [04](04-gate-builder-security.md) §8.8.
+- **Mode worktree du builder livré** (`src/worktree.ts`, config `builderWorktree: auto|on|off`, `/compagnon worktree`, `status`) : `auto` par défaut quand le profil est actif ; le builder tourne dans un worktree Git jetable, patch appliqué au main **avant** suppression du worktree ; échec d'apply → worktree + patch conservés, aucun code perdu. Cycle, invariants et limites (dépendances absentes, conflit d'apply, tree sale, concurrence) : [04](04-gate-builder-security.md) §8.8.
 
 ## Vérification rapide
 

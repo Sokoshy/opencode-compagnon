@@ -391,7 +391,7 @@ chaque correctif et son test.
 - **`builderModel` optionnel.** `provider/model[#variant]` est lu à chaque run ;
   vide ou invalide retombe sur le modèle du parent. Aucun reload n'est requis.
 - **Mode worktree du builder.** `builderWorktree`
-  (défaut `false`, `/compagnon worktree on|off`) : le builder tourne dans un
+  (défaut `auto`, `/compagnon worktree auto|on|off`) : le builder tourne dans un
   worktree Git jetable, patch appliqué au main avant suppression ; échec
   d'apply → worktree + patch conservés (aucun code perdu, chemins dans le
   rapport). Limites : dépendances absentes d'un worktree frais

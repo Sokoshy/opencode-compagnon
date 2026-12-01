@@ -393,7 +393,7 @@ test("/compagnon stays registered off; dashboard/status work, learning commands 
   });
 });
 
-test("/compagnon worktree toggles builderWorktree, validates, restores on failed save, shows in status, no-op off", async () => {
+test("/compagnon worktree sets auto|on|off, validates, restores on failed save, shows in status, no-op off", async () => {
   await withSandbox(async (project) => {
     const { ctx, commands, prompts } = makeCtx(project);
     await plugin.setup(ctx);
@@ -417,7 +417,23 @@ test("/compagnon worktree toggles builderWorktree, validates, restores on failed
     await run(command, "s1", "status");
     assert.match(prompts.at(-1)?.text ?? "", /worktree off/);
 
-    // Only on|off are accepted.
+    await run(command, "s1", "worktree auto");
+    assert.match(prompts.at(-1)?.text ?? "", /^compagnon worktree: auto\.$/);
+    await run(command, "s1", "status");
+    assert.match(prompts.at(-1)?.text ?? "", /worktree auto \(off\)/);
+
+    // `auto` follows the learner profile: active → on, paused → off.
+    const stateDir = path.join(project, ".compagnon");
+    fs.mkdirSync(stateDir, { recursive: true });
+    const profile = path.join(stateDir, "profile.md");
+    fs.writeFileSync(profile, "Learning mode: active\n", "utf8");
+    await run(command, "s1", "status");
+    assert.match(prompts.at(-1)?.text ?? "", /worktree auto \(on\)/);
+    fs.writeFileSync(profile, "Learning mode: paused\n", "utf8");
+    await run(command, "s1", "status");
+    assert.match(prompts.at(-1)?.text ?? "", /worktree auto \(off\)/);
+
+    // Only auto|on|off are accepted.
     await run(command, "s1", "worktree maybe");
     assert.match(prompts.at(-1)?.text ?? "", /compagnon worktree: usage/);
     await run(command, "s1", "worktree");
@@ -427,7 +443,7 @@ test("/compagnon worktree toggles builderWorktree, validates, restores on failed
     const saved = JSON.parse(
       fs.readFileSync(path.join(sandboxHome, ".compagnon", "config.json"), "utf8"),
     ) as Record<string, unknown>;
-    assert.equal(saved.builderWorktree, false);
+    assert.equal(saved.builderWorktree, "auto");
 
     // Failed save: old value restored, "not saved." reported.
     const dir = path.join(sandboxHome, ".compagnon");
@@ -436,6 +452,6 @@ test("/compagnon worktree toggles builderWorktree, validates, restores on failed
     await run(command, "s1", "worktree on");
     assert.match(prompts.at(-1)?.text ?? "", /^compagnon worktree: not saved\.$/);
     await run(command, "s1", "status");
-    assert.match(prompts.at(-1)?.text ?? "", /worktree off/);
+    assert.match(prompts.at(-1)?.text ?? "", /worktree auto \(off\)/);
   });
 });

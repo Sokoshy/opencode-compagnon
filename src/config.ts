@@ -21,6 +21,7 @@ export const CONFIG_FILE_NAME = "config.json";
 
 export type CompagnonGate = "on" | "off";
 export type CompagnonMode = "sidecar" | "inline" | "light" | "off";
+export type CompagnonWorktree = "auto" | "on" | "off";
 
 export interface CompagnonDashboardConfig {
   port: number;
@@ -35,8 +36,8 @@ export interface CompagnonConfig {
   mode: CompagnonMode;
   /** Builder model as `provider/model[#variant]`; empty inherits the parent. */
   builderModel: string;
-  /** Builder runs in a dedicated git worktree instead of the project tree. */
-  builderWorktree: boolean;
+  /** `auto` = active learning profile only; `on`/`off` override. */
+  builderWorktree: CompagnonWorktree;
   /** Local dashboard behaviour. */
   dashboard: CompagnonDashboardConfig;
 }
@@ -48,6 +49,7 @@ export const DEFAULT_PORT = 4747;
 
 const GATES: readonly CompagnonGate[] = ["on", "off"];
 const MODES: readonly CompagnonMode[] = ["sidecar", "inline", "light", "off"];
+const WORKTREES: readonly CompagnonWorktree[] = ["auto", "on", "off"];
 
 /** `~/.compagnon` (dirname only; the directory may not exist yet). */
 export function compagnonDir(): string {
@@ -66,7 +68,7 @@ export function defaultConfig(): CompagnonConfig {
     gate: "off",
     mode: "sidecar",
     builderModel: "",
-    builderWorktree: false,
+    builderWorktree: "auto",
     dashboard: { port: DEFAULT_PORT },
   };
 }
@@ -101,7 +103,13 @@ export function normalizeConfig(raw: unknown): CompagnonConfig {
     gate: pickEnum<CompagnonGate>(raw.gate, GATES, defaults.gate),
     mode: pickEnum<CompagnonMode>(raw.mode, MODES, defaults.mode),
     builderModel: typeof raw.builderModel === "string" ? raw.builderModel.trim() : defaults.builderModel,
-    builderWorktree: typeof raw.builderWorktree === "boolean" ? raw.builderWorktree : defaults.builderWorktree,
+    // Legacy boolean configs keep their meaning; invalid values fall back to auto.
+    builderWorktree:
+      typeof raw.builderWorktree === "boolean"
+        ? raw.builderWorktree
+          ? "on"
+          : "off"
+        : pickEnum<CompagnonWorktree>(raw.builderWorktree, WORKTREES, defaults.builderWorktree),
     dashboard: {
       port: pickInt(dashboard.port, 1, 65535, defaults.dashboard.port),
     },

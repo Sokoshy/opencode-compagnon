@@ -247,7 +247,16 @@ export default Plugin.define({
       resolveModel: () => parseModelRef(config.builderModel),
       createWorktree: (input) => {
         try {
-          if (!config.builderWorktree || !ctx.worktree) return Promise.resolve(null);
+          if (!ctx.worktree || config.builderWorktree === "off" || config.mode === "off") {
+            return Promise.resolve(null);
+          }
+          if (config.builderWorktree === "auto") {
+            if (isOff(input.sid)) return Promise.resolve(null);
+            const stateDir = discoverStateDir(ctx.location.directory);
+            if (stateDir === null || !profileIsActive(path.join(stateDir.dir, "profile.md"))) {
+              return Promise.resolve(null);
+            }
+          }
           return createBuilderWorktree(
             {
               worktree: ctx.worktree,
@@ -441,12 +450,12 @@ export default Plugin.define({
               }
               if (sub === "worktree") {
                 const value = (args[1] ?? "").toLowerCase();
-                if (value !== "on" && value !== "off") {
-                  await reply("compagnon worktree: usage — /compagnon worktree on|off.");
+                if (value !== "auto" && value !== "on" && value !== "off") {
+                  await reply("compagnon worktree: usage — /compagnon worktree auto|on|off.");
                   return;
                 }
                 const old = config.builderWorktree;
-                config.builderWorktree = value === "on";
+                config.builderWorktree = value;
                 if (!updateConfig({ builderWorktree: config.builderWorktree })) {
                   config.builderWorktree = old;
                   await reply("compagnon worktree: not saved.");
@@ -510,11 +519,18 @@ export default Plugin.define({
                   ? `active at ${dashUrl}${dashOwned ? "" : " (detached — owned by another session)"}`
                   : "off";
                 const offPrefix = off ? "session off (memory only) — /compagnon on to resume; " : "";
+                const worktreeEffective =
+                  config.builderWorktree === "on" ||
+                  (config.builderWorktree === "auto" && !off && config.mode !== "off" && active);
+                const worktreeText =
+                  config.builderWorktree === "auto"
+                    ? `auto (${worktreeEffective ? "on" : "off"})`
+                    : config.builderWorktree;
                 await reply(
                   `${offPrefix}compagnon: gate ${gate.enabled ? "on" : "off"}, budget ${gate.budget}/${MUTATION_BUDGET}, ship ${shipLeft}; ` +
                     `dashboard ${dashText}; ` +
                     `state ${stateDir?.dir ?? "none"} (${active ? "active" : "inactive"}), pending ${pending ? "yes (pending decision)" : "no"}; ` +
-                    `builder model ${config.builderModel || "parent"}, worktree ${config.builderWorktree ? "on" : "off"}; ` +
+                    `builder model ${config.builderModel || "parent"}, worktree ${worktreeText}; ` +
                     `mode ${config.mode}, level ${config.level} (${levelSpec(config.level).name}).`,
                 );
                 return;
