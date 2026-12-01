@@ -112,7 +112,7 @@ cd /home/sokoslay/Documents/Projects/Opencode/Plugins/compagnon
 |---|---|---|
 | `bun install` | installe le SDK et les dépendances de développement | `node_modules/` créé ou à jour |
 | `bun run typecheck` | `tsc --noEmit` sur `src/` et `tests/` | code de sortie `0`, aucune erreur |
-| `bun test` | exécute toute la suite | `347 pass`, `0 fail`, `18 files` |
+| `bun test` | exécute toute la suite | `348 pass`, `0 fail`, `18 files` |
 | `bun test tests/gate.test.ts` | exécute un seul fichier | passe selon le fichier ciblé |
 
 Résultat vérifié sur `main` :
@@ -125,12 +125,12 @@ $ tsc --noEmit
 $ bun test
 bun test v1.4.5 (a7733435c)
 
- 347 pass
+ 348 pass
  0 fail
-Ran 347 tests across 18 files. [1.59s]
+Ran 348 tests across 18 files. [1.59s]
 ```
 
-Le total de 347 correspond aux 347 tests répartis dans les 18 fichiers.
+Le total de 348 correspond aux 348 tests répartis dans les 18 fichiers.
 Le temps d'exécution dépend de la machine.
 
 ### Isolation des tests
@@ -262,7 +262,7 @@ simulé ou testent les modules purs directement.
 | `coherence.test.ts` | 8 | Cohérence finale : format du rapport quiz, `takeUnreported` une seule fois dans `context`, livraison même profil inactif, off ne consomme rien, `setLearningModeLine`, pause/resume, reset par commande. |
 | `worktree.test.ts` | 11 | Mode worktree du builder (`builderWorktree`) : miroir du tree sale (suivis + untracked), commit baseline, patch et apply au main, apply depuis la racine Git quand `cwd` est un sous-dossier, binaire non-UTF-8, conflit réel → worktree + patch conservés, échec builder avec/sans changements, `off`/`session.deleted`/cleanup → suppression forcée. Répertoires Git temporaires (`mkdtemp`), pas de vrai `~/.compagnon/opencode`. |
 
-Total : **347 tests dans 18 fichiers**, dont la suite worktree (§8).
+Total : **348 tests dans 18 fichiers**, dont la suite worktree (§8).
 
 Conventions à respecter en ajoutant un test :
 
@@ -299,7 +299,7 @@ Conventions à respecter en ajoutant un test :
    bun test
    ```
 
-   Attendu : `347 pass`, `0 fail`, `18 files` tant que la suite n'a pas changé.
+   Attendu : `348 pass`, `0 fail`, `18 files` tant que la suite n'a pas changé.
 
 5. **Recharger** avec `/reload` ou l'appel API du §4. Un reload est nécessaire
    après toute modification de `src/index.ts` ou des modules importés au
@@ -413,7 +413,7 @@ et son test.
 - [ ] `bun install` ; vérifier la version résolue de `@opencode/plugin` et
       décider si un lockfile doit être versionné pour la reproductibilité.
 - [ ] `bun run typecheck` → code de sortie 0.
-- [ ] `bun test` → `347 pass`, `0 fail`, `18 files` (ou mettre à jour ce document
+- [ ] `bun test` → `348 pass`, `0 fail`, `18 files` (ou mettre à jour ce document
       et le total si la suite a changé).
 - [ ] Vérifier qu'aucun test n'a écrit dans le vrai `~/.compagnon/opencode/` (liste ou
       horodatage avant/après, ou exécution avec un `HOME` temporaire).

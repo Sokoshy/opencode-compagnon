@@ -560,6 +560,31 @@ test("config: legacy global files migrate once into the host dir", (t) => {
   assert.deepEqual(loadConfig(), defaultConfig());
 });
 
+test("config: an existing host dir without marker receives missing legacy files", (t) => {
+  tempHome(t);
+  const legacy = legacyCompagnonDir();
+  fs.mkdirSync(legacy, { recursive: true });
+  fs.writeFileSync(path.join(legacy, "config.json"), JSON.stringify({ level: 4 }), "utf8");
+  fs.writeFileSync(path.join(legacy, "deck.json"), JSON.stringify({ version: 1, lessons: [] }), "utf8");
+
+  const host = compagnonDir();
+  fs.mkdirSync(host, { recursive: true });
+  fs.writeFileSync(
+    path.join(host, "deck.json"),
+    JSON.stringify({ version: 1, lessons: [{ id: "host" }] }),
+    "utf8",
+  );
+
+  assert.equal(loadConfig().level, 4);
+  assert.equal(fs.existsSync(path.join(host, "config.json")), true);
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(host, "deck.json"), "utf8")).lessons[0].id,
+    "host",
+    "existing host state is never overwritten",
+  );
+  assert.equal(fs.existsSync(path.join(legacy, `.migrated-${HOST_DIR_NAME}`)), true);
+});
+
 test("config: corrupt or partial files keep per-field defaults", (t) => {
   tempHome(t);
   const dir = compagnonDir();

@@ -15,7 +15,7 @@ Le plugin fournit :
 
 - Phases 0 à 8 livrées.
 - `bun run typecheck` : OK.
-- `bun test` : **347 pass, 0 fail, 18 fichiers**.
+- `bun test` : **348 pass, 0 fail, 18 fichiers**.
 
 ## Installation
 

@@ -77,13 +77,39 @@ export function migrateLegacyGlobalDir(): void {
   const dir = compagnonDir();
   const legacy = legacyCompagnonDir();
   const marker = path.join(legacy, `.migrated-${HOST_DIR_NAME}`);
+  const files = ["config.json", "deck.json", "concepts.json"];
   try {
-    if (fs.existsSync(dir) || fs.existsSync(marker) || !fs.existsSync(legacy)) return;
+    if (fs.existsSync(marker) || !fs.existsSync(legacy)) return;
+
+    // Host dir already exists (created by an older run): fill only the files
+    // that are missing, never overwrite host state.
+    if (fs.existsSync(dir)) {
+      for (const name of files) {
+        const src = path.join(legacy, name);
+        const dst = path.join(dir, name);
+        if (!fs.existsSync(src) || fs.existsSync(dst)) continue;
+        const tmp = `${dst}.migrate-${process.pid}-${Date.now()}`;
+        try {
+          fs.copyFileSync(src, tmp);
+          fs.renameSync(tmp, dst);
+        } catch {
+          try {
+            fs.rmSync(tmp, { force: true });
+          } catch {
+            // Best effort: a stray temp file is inert.
+          }
+        }
+      }
+      fs.writeFileSync(marker, `${new Date().toISOString()}\n`, "utf8");
+      return;
+    }
+
+    // Fresh host dir: stage all existing legacy files, then rename into place.
     const tmp = `${dir}.migrate-${process.pid}-${Date.now()}`;
     fs.mkdirSync(tmp, { recursive: true });
     let copied = false;
     try {
-      for (const name of ["config.json", "deck.json", "concepts.json"]) {
+      for (const name of files) {
         const src = path.join(legacy, name);
         if (!fs.existsSync(src)) continue;
         fs.copyFileSync(src, path.join(tmp, name));
@@ -91,6 +117,7 @@ export function migrateLegacyGlobalDir(): void {
       }
       if (!copied) {
         fs.rmSync(tmp, { recursive: true, force: true });
+        fs.writeFileSync(marker, `${new Date().toISOString()}\n`, "utf8");
         return;
       }
       fs.renameSync(tmp, dir);
