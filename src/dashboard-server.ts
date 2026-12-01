@@ -115,7 +115,7 @@ const MAX_BODY_BYTES = 1_000_000;
 const HEALTH_TIMEOUT_MS = 250;
 
 export interface DashboardOptions {
-	/** `~/.compagnon` (config). */
+	/** `~/.compagnon/opencode` (config). */
 	getDeckDir(): string;
 	/** config.dashboard.port. */
 	getPort(): number;

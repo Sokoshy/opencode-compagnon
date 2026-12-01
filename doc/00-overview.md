@@ -18,8 +18,8 @@ Les détails de chaque brique sont dans les documents spécialisés : [01-archit
 - Point d'entrée : `src/index.ts`, `Plugin.define({ id: "compagnon", setup })`.
 - SDK : `@opencode/plugin` (`^2.0.7`, résolu en `2.4.3` dans l'installation constatée) est la seule dépendance runtime.
 - Langage : TypeScript strict, modules ESNext, imports `.ts` directs (`tsconfig.json`, `noEmit`).
-- Tests : Bun (`bun test`, **346 tests / 18 fichiers**) ; typecheck : `tsc --noEmit`.
-- État global : `~/.compagnon/` (`config.json`, `deck.json`, `concepts.json`) ; état projet : `.compagnon/` (ou legacy `.sensible-vibes/`) dans la frontière Git.
+- Tests : Bun (`bun test`, **347 tests / 18 fichiers**) ; typecheck : `tsc --noEmit`.
+- État global : `~/.compagnon/opencode/` (`config.json`, `deck.json`, `concepts.json`) ; état projet : `.compagnon/` (ou legacy `.sensible-vibes/`) dans la frontière Git.
 
 ## Arborescence réelle
 
@@ -27,7 +27,7 @@ Les détails de chaque brique sont dans les documents spécialisés : [01-archit
 compagnon/
 ├── src/
 │   ├── index.ts               # Plugin.define("compagnon") : câblage setup, hooks, événements, cleanup
-│   ├── config.ts              # ~/.compagnon/config.json : défauts, lecture tolérante, écriture atomique
+│   ├── config.ts              # ~/.compagnon/opencode/config.json : défauts, lecture tolérante, écriture atomique
 │   ├── state.ts               # découverte .compagnon/.sensible-vibes dans la frontière Git
 │   ├── restore.ts             # message de restauration (pointeurs) + ligne des concepts shaky
 │   ├── gate.ts                # cœur pur du gate : tools d'écriture, exemptions, analyse bash, decide
@@ -46,7 +46,7 @@ compagnon/
 │   ├── dashboard-lifecycle.ts # auto-start du serveur, open navigateur, cache HTML
 │   ├── profile.ts             # ligne "Learning mode:" (pause/resume)
 │   └── reset.ts               # reset des notes : aperçu, empreinte, sauvegarde, remplacement atomique
-├── tests/                     # 18 fichiers de tests Bun (346 tests, voir 05-development-testing)
+├── tests/                     # 18 fichiers de tests Bun (347 tests, voir 05-development-testing)
 ├── skills/
 │   ├── compagnon/             # SKILL.md, behavior.md, onboarding.md, state-templates.md
 │   └── compagnon-review/      # SKILL.md (révision et quiz en chat)
@@ -71,7 +71,7 @@ Le plugin se charge comme un paquet local OpenCode V2 :
 1. **Déclaration dans la configuration** : ajouter `"plugins": ["./compagnon"]` à la configuration OpenCode, avec le chemin qui pointe vers ce dossier, puis exécuter `/reload`.
 2. **Variante shim** : pour l'auto-découverte par projet, créer `.opencode/plugins/compagnon.ts` **hors de ce dépôt**. Le shim fait deux lignes et se contente de ré-exporter l'export par défaut de `compagnon/src/index.ts` ; il n'est pas versionné ici. Puis `/reload`.
 
-`config.dashboard` est lu une seule fois au `setup` : modifier `~/.compagnon/config.json` (port) nécessite aussi `/reload`. Le gate est toujours initialisé OFF et vit en mémoire, **par session** ; `config.gate` n'alimente pas son état.
+`config.dashboard` est lu une seule fois au `setup` : modifier `~/.compagnon/opencode/config.json` (port) nécessite aussi `/reload`. Le gate est toujours initialisé OFF et vit en mémoire, **par session** ; `config.gate` n'alimente pas son état.
 
 ## Démarrage
 
@@ -79,7 +79,7 @@ Le plugin se charge comme un paquet local OpenCode V2 :
 - **Checkpoints** : le skill pilote Build → Design → Implementation. La question native `question` est utilisée quand elle est disponible ; l'option exacte **`Implement this step`** approuve l'étape. `Confirm and continue`, `Discuss`, le texte libre et `Type something.` n'approuvent pas (détail : [02](02-commands-tools-question.md)).
 - **Gate** : **off par défaut, par session**. `/compagnon gate on` l'arme pour la session courante ; `/compagnon ship [minutes] <raison>` ouvre une fenêtre temporaire ; `/compagnon gate off` le désarme. Dans le câblage livré, une approbation d'étape passe par le builder, pas par un budget d'écriture du parent (détail : [04](04-gate-builder-security.md)).
 - **Dashboard** : le serveur démarre automatiquement à la première `compagnon_lesson create` (silencieusement, sans navigateur). `/compagnon dashboard on|off|open` démarre/arrête le serveur ou ouvre l'URL dans le navigateur par défaut. Le serveur écoute en loopback sur le port `4747` par défaut.
-- **État** : `.compagnon/profile.md`, `progress.md`, `project-map.md` dans le projet ; le deck et les concepts sont globaux dans `~/.compagnon/`.
+- **État** : `.compagnon/profile.md`, `progress.md`, `project-map.md` dans le projet ; le deck et les concepts sont globaux dans `~/.compagnon/opencode/`.
 - **`/compagnon status`** : résume gate de la session, budget, ship, dashboard (avec mention `detached` si servi par une autre session), état découvert, décision pendante, modèle du builder, worktree du builder (`worktree auto|on|off`), mode et niveau.
 
 La liste exhaustive des sous-commandes et outils est dans [02](02-commands-tools-question.md).

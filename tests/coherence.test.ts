@@ -255,7 +255,7 @@ test("pause/resume update profile.md, resume synthesizes re-presentation, gate/c
       assert.match(baseline, marker);
       assert.match(after, marker);
     }
-    assert.equal(fs.existsSync(path.join(sandboxHome, ".compagnon", "config.json")), false);
+    assert.equal(fs.existsSync(path.join(sandboxHome, ".compagnon", "opencode", "config.json")), false);
   });
 });
 

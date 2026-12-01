@@ -469,7 +469,7 @@ test("captureNote: three distinct paths at most, count is the mutation count", (
 
 test("restore: shaky concepts come from concepts.json, max 5, worst first", (t) => {
   const home = tempHome(t);
-  const globalDir = path.join(home, ".compagnon");
+  const globalDir = path.join(home, ".compagnon", "opencode");
   fs.mkdirSync(globalDir, { recursive: true });
   fs.writeFileSync(
     conceptsFilePath(globalDir),
@@ -498,7 +498,7 @@ test("restore: shaky concepts come from concepts.json, max 5, worst first", (t) 
 
 test("restore: an absent concepts.json is derived from the deck", (t) => {
   const home = tempHome(t);
-  const globalDir = path.join(home, ".compagnon");
+  const globalDir = path.join(home, ".compagnon", "opencode");
   const lesson = createLesson(globalDir, { title: "Rate limits" }, "/tmp/project");
   const { quizzes } = addItems(globalDir, {
     lesson_id: lesson.id,
@@ -523,7 +523,7 @@ test("restore: an absent concepts.json is derived from the deck", (t) => {
 
 test("restore: no shaky concept, no line — and a corrupt file is fail-open", (t) => {
   const home = tempHome(t);
-  const globalDir = path.join(home, ".compagnon");
+  const globalDir = path.join(home, ".compagnon", "opencode");
   fs.mkdirSync(globalDir, { recursive: true });
   fs.writeFileSync(
     conceptsFilePath(globalDir),
@@ -544,7 +544,7 @@ test("restore: no shaky concept, no line — and a corrupt file is fail-open", (
 
 test("restore: the shaky list is injectable, so the builder stays deterministic", (t) => {
   const home = tempHome(t);
-  const globalDir = path.join(home, ".compagnon");
+  const globalDir = path.join(home, ".compagnon", "opencode");
   fs.mkdirSync(globalDir, { recursive: true });
   fs.writeFileSync(conceptsFilePath(globalDir), JSON.stringify({ disk_one: { level: "shaky", firstTry: 0.2 } }));
 

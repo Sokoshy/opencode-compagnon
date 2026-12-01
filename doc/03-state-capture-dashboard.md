@@ -44,7 +44,7 @@ Conséquences :
 ### 1.2 État global
 
 ```text
-~/.compagnon/
+~/.compagnon/opencode/
   config.json              # réglages globaux
   deck.json                # UN deck SM-2 global, tous projets confondus
   concepts.json            # niveaux de concepts dérivés du deck
@@ -52,7 +52,9 @@ Conséquences :
   deck.json.lock/          # verrou inter-processus éphémère
 ```
 
-`compagnonDir()` vaut `~/.compagnon` ; ce n'est **pas** le `.compagnon/` du projet.
+`compagnonDir()` vaut `~/.compagnon/opencode` ; ce n'est **pas** le `.compagnon/` du projet.
+
+Migration : au premier `loadConfig()`, si `~/.compagnon/opencode/` n'existe pas, `config.json`, `deck.json` et `concepts.json` de l'ancien emplacement partagé `~/.compagnon/` sont copiés une seule fois dans le dossier hôte (dossier temporaire + `rename`), puis un marqueur `.migrated-opencode` est écrit. L'ancien dossier n'est jamais supprimé ; il sert de graine et de sauvegarde. Une suppression volontaire de `~/.compagnon/opencode/` ne rejoue pas la migration.
 
 `config.json` :
 
@@ -211,7 +213,7 @@ Le flush est déclenché par :
 Après un flush réussi, `flushSession` :
 
 1. consomme le drapeau de tour de la session (`consumeStep` dans le câblage `index.ts` ; l'adaptateur générique appelle `newTurn`) ;
-2. appelle `writeConcepts(dir, now)` : dérivation des concepts depuis le deck, écriture atomique de `~/.compagnon/concepts.json`, best-effort ;
+2. appelle `writeConcepts(dir, now)` : dérivation des concepts depuis le deck, écriture atomique de `~/.compagnon/opencode/concepts.json`, best-effort ;
 3. calcule `captureNote(mutations, now)` ;
 4. si une note existe et qu'un état local est découvert depuis `cwd`, ajoute la ligne au build log de `progress.md`.
 
@@ -249,7 +251,7 @@ Le contenu sémantique de `progress.md` reste la propriété du modèle/apprenan
 
 ### 5.1 Un deck global
 
-`~/.compagnon/deck.json` contient `{ version, lessons, cards, quizzes, activity }`. Le dashboard et les outils d'apprentissage appellent les mêmes fonctions de `deck.ts` et lisent/écrivent le même fichier. Les réponses du dashboard passent par `answerQuiz` avec `source: "dashboard"` ; les réponses du chat passent par le même `answerQuiz` avec `source: "agent"`.
+`~/.compagnon/opencode/deck.json` contient `{ version, lessons, cards, quizzes, activity }`. Le dashboard et les outils d'apprentissage appellent les mêmes fonctions de `deck.ts` et lisent/écrivent le même fichier. Les réponses du dashboard passent par `answerQuiz` avec `source: "dashboard"` ; les réponses du chat passent par le même `answerQuiz` avec `source: "agent"`.
 
 Les mutations sont protégées par le verrou consultatif décrit en §1.2. Les outils valident leurs entrées et lèvent une erreur explicite (par exemple `Unknown quiz_id`, `chosen_index must be ...`) ; le deck est alors inchangé. Les lectures sont tolérantes : deck absent → deck vide ; deck corrompu → quarantaine `.bak`, `.bak.2`, etc. et deck vide ; deck partiel → réparation champ par champ.
 
@@ -404,10 +406,10 @@ Invariants :
 | `.compagnon/profile.md` | le modèle/la skill d'onboarding ; `/compagnon pause\|resume` via `setLearningModeLine` | `profileIsActive`, le hook `context`, `/compagnon status`, le modèle via le pointeur |
 | `.compagnon/project-map.md` | le modèle/la skill | le modèle via le pointeur |
 | `.compagnon/progress.md` | le modèle/la skill pour le contenu sémantique ; `appendBuildLog` pour `## Build log` | le modèle via le pointeur ; `hasPendingDecision` pour `status` |
-| `~/.compagnon/config.json` | `saveConfig`, appelé par `/compagnon level`, `/compagnon mode` et `/compagnon model` | `loadConfig` au setup ; le serveur dashboard lit `mode` à chaque `/api/state` |
-| `~/.compagnon/deck.json` | outils `compagnon_*`, `flushCapture`, `takeUnreported` | outils, serveur dashboard, `dueReminder`, `writeConcepts`, `readShakyConcepts` en fallback |
-| `~/.compagnon/concepts.json` | `writeConcepts` après un flush réussi | `readShakyConcepts` et `buildRestoreMessage` |
-| `~/.compagnon/deck.json.bak[.N]` | `quarantineDeck` | sauvegarde manuelle éventuelle |
+| `~/.compagnon/opencode/config.json` | `saveConfig`, appelé par `/compagnon level`, `/compagnon mode` et `/compagnon model` | `loadConfig` au setup ; le serveur dashboard lit `mode` à chaque `/api/state` |
+| `~/.compagnon/opencode/deck.json` | outils `compagnon_*`, `flushCapture`, `takeUnreported` | outils, serveur dashboard, `dueReminder`, `writeConcepts`, `readShakyConcepts` en fallback |
+| `~/.compagnon/opencode/concepts.json` | `writeConcepts` après un flush réussi | `readShakyConcepts` et `buildRestoreMessage` |
+| `~/.compagnon/opencode/deck.json.bak[.N]` | `quarantineDeck` | sauvegarde manuelle éventuelle |
 | `dashboard/dashboard.html` | le paquet (statique) | `readDashboardPage` et le serveur |
 
 Notes :

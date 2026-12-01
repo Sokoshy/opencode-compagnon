@@ -78,7 +78,7 @@ function withSandbox(fn: (project: string) => Promise<void>): Promise<void> {
 }
 
 function configFile(): string {
-  return path.join(sandboxHome, ".compagnon", "config.json");
+  return path.join(sandboxHome, ".compagnon", "opencode", "config.json");
 }
 
 function gateReason(
@@ -215,12 +215,12 @@ test("gate on, edit not exempted, budget 0 → deny with the gate reason", () =>
   assert.equal(state.budget, 0);
 });
 
-test("path exemptions: .compagnon/** and ~/.compagnon/** pass without budget", () => {
+test("path exemptions: .compagnon/** and ~/.compagnon/opencode/** pass without budget", () => {
   const state = createGateState(true);
   const cwd = tmp("compagnon-gate-exempt-");
   for (const p of [
     path.join(cwd, ".compagnon", "notes.md"),
-    path.join(sandboxHome, ".compagnon", "config.json"),
+    path.join(sandboxHome, ".compagnon", "opencode", "config.json"),
   ]) {
     assert.equal(gateReason(state, permEvent({ metadata: { path: p } }), { cwd }), null, p);
   }
@@ -733,7 +733,7 @@ test("level and mode persist; gate/ship stay out of config", async () => {
 
 test("config.gate is never loaded: a stored `on` does not arm the memory gate", async () => {
   await withSandbox(async (project) => {
-    fs.mkdirSync(path.join(sandboxHome, ".compagnon"), { recursive: true });
+    fs.mkdirSync(path.dirname(configFile()), { recursive: true });
     fs.writeFileSync(configFile(), JSON.stringify({ gate: "on", level: 1, mode: "sidecar" }), "utf8");
 
     const { ctx, evaluate, run, prompts } = makeCtx(project);

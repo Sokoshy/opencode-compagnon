@@ -18,7 +18,7 @@ Deux zones de disque sont utilisées, et une seule est propre au projet :
 | Zone | Contenu | Propriétaire |
 |---|---|---|
 | `<projet>/.compagnon/` (ou legacy `.sensible-vibes/`) | `profile.md`, `progress.md`, `project-map.md`, sauvegardes de reset | notes de l'apprenant, découvertes par `state.ts` |
-| `~/.compagnon/` | `config.json`, `deck.json`, `concepts.json` | état global du package (`config.ts`, `deck.ts`) |
+| `~/.compagnon/opencode/` | `config.json`, `deck.json`, `concepts.json` | état global du package (`config.ts`, `deck.ts`) |
 
 ## 2. Tableau des modules
 
@@ -43,7 +43,7 @@ Convention : **cœur** = aucun import runtime de `@opencode/plugin` (plusieurs �
 | `dashboard-lifecycle.ts` | Auto-start silencieux, `on/off/open`, page cachée, notification. | glue interne |
 | `deck.ts` | Deck global SM-2 : leçons, cartes, quiz, activité, réponses non rapportées, concepts, verrou inter-processus. | cœur |
 | `dial.ts` | Niveaux 0–5, cohérence niveau 0 ⇔ mode off, shape-check des corps au niveau ≥ 3. | cœur |
-| `config.ts` | Charge, normalise et sauvegarde atomiquement `~/.compagnon/config.json`. | cœur |
+| `config.ts` | Charge, normalise et sauvegarde atomiquement `~/.compagnon/opencode/config.json`. | cœur |
 | `profile.ts` | Écrit ou remplace la ligne `Learning mode: active/paused`. | cœur |
 | `reset.ts` | Aperçu sans écriture, empreinte SHA-256, sauvegarde puis remplacement atomique des trois notes. | cœur |
 
@@ -166,12 +166,12 @@ Les événements `form.*`, `session.step.ended`, `session.execution.succeeded`, 
 
 ```text
                          OpenCode host
-  session.hook("context") ──► takeUnreported(~/.compagnon)
+  session.hook("context") ──► takeUnreported(~/.compagnon/opencode)
          │                         │ lignes non rapportées
          │                         ▼
          │                    formatQuizReport → event.system
          ├─ discoverStateDir(projet) ──► profil actif ?
-         ├─ readShakyConcepts(~/.compagnon)
+         ├─ readShakyConcepts(~/.compagnon/opencode)
          ├─ buildRestoreMessage(...)  (pointeurs seulement)
          └─ push: rapport + restore + QUESTION_SYSTEM + LEARNING_TOOLS_SYSTEM
 
@@ -242,7 +242,7 @@ Les événements `form.*`, `session.step.ended`, `session.execution.succeeded`, 
 - `offSessions` est un `Set<string>` local au setup, sans persistance.
 - `/compagnon off` : ajoute la session au Set ; vide le buffer ; supprime la dernière question, l'état de gate de la session, les approvals et les formulaires suivis ; annule un builder actif sans rapport.
 - En off, les hooks d'apprentissage, les outils, la permission et le builder sont neutralisés. Restent disponibles : `status`, `dashboard on|off|open`, `on`, et la commande vide.
-- Off ne modifie ni `.compagnon/` ni `~/.compagnon/` ; il n'arrête pas un dashboard déjà démarré.
+- Off ne modifie ni `.compagnon/` ni `~/.compagnon/opencode/` ; il n'arrête pas un dashboard déjà démarré.
 - Le cleanup vide `offSessions`.
 
 ### 6.4 « Learning never blocks »
@@ -276,7 +276,7 @@ Il n'y a ni copie ni cache. Une approbation et une décision de permission dans 
 
 - Le gate, l'approbation et le mode off n'écrivent rien.
 - Les notes du projet ne sont écrites que par `profile.ts` (pause/resume), `build-log.ts` (ligne mécanique) et `reset.ts` (après sauvegarde). Le modèle peut bien sûr écrire ces notes via ses outils.
-- `~/.compagnon/` est écrit par `config.ts` (level/mode), `deck.ts` (deck, concepts) et le dashboard (réponses, via `deck.ts`).
+- `~/.compagnon/opencode/` est écrit par `config.ts` (level/mode), `deck.ts` (deck, concepts) et le dashboard (réponses, via `deck.ts`).
 - `reset.ts` ne touche que `profile.md`, `progress.md`, `project-map.md` et le répertoire de sauvegarde ; il ne touche ni au deck global ni aux autres projets.
 
 ## 7. Points non vérifiés

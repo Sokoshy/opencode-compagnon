@@ -1,7 +1,7 @@
 /**
  * Global settings persistence for pi-compagnon — a pure module.
  *
- * Owns `~/.compagnon/config.json`: defaults, tolerant load, atomic save.
+ * Owns `~/.compagnon/opencode/config.json`: defaults, tolerant load, atomic save.
  * Shared by the gate, the dial and the mode commands (tasks/decisions.md D13).
  *
  * Contract: README §Configuration, doc/03 §Deux emplacements,
@@ -14,8 +14,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-/** `~/.compagnon/` global directory name (cross-project state). */
+/** `~/.compagnon/` parent directory name (cross-project state). */
 export const LEARN_BUILD_DIR_NAME = ".compagnon";
+/** Per-harness subdirectory; keeps Pi and OpenCode settings/deck apart. */
+export const HOST_DIR_NAME = "opencode";
 /** Settings file inside the global directory. */
 export const CONFIG_FILE_NAME = "config.json";
 
@@ -51,14 +53,55 @@ const GATES: readonly CompagnonGate[] = ["on", "off"];
 const MODES: readonly CompagnonMode[] = ["sidecar", "inline", "light", "off"];
 const WORKTREES: readonly CompagnonWorktree[] = ["auto", "on", "off"];
 
-/** `~/.compagnon` (dirname only; the directory may not exist yet). */
+/** `~/.compagnon/opencode` (dirname only; the directory may not exist yet). */
 export function compagnonDir(): string {
+  return path.join(os.homedir(), LEARN_BUILD_DIR_NAME, HOST_DIR_NAME);
+}
+
+/** Pre-isolation `~/.compagnon`; read only for the one-time migration. */
+export function legacyCompagnonDir(): string {
   return path.join(os.homedir(), LEARN_BUILD_DIR_NAME);
 }
 
-/** Settings file path (`~/.compagnon/config.json`). */
+/** Settings file path (`~/.compagnon/opencode/config.json`). */
 export function configFilePath(): string {
   return path.join(compagnonDir(), CONFIG_FILE_NAME);
+}
+
+/**
+ * Copy the old shared global files into this harness's directory once.
+ * The legacy directory is left untouched; a marker prevents re-migration
+ * after the user deliberately deletes the host directory.
+ */
+export function migrateLegacyGlobalDir(): void {
+  const dir = compagnonDir();
+  const legacy = legacyCompagnonDir();
+  const marker = path.join(legacy, `.migrated-${HOST_DIR_NAME}`);
+  try {
+    if (fs.existsSync(dir) || fs.existsSync(marker) || !fs.existsSync(legacy)) return;
+    const tmp = `${dir}.migrate-${process.pid}-${Date.now()}`;
+    fs.mkdirSync(tmp, { recursive: true });
+    let copied = false;
+    try {
+      for (const name of ["config.json", "deck.json", "concepts.json"]) {
+        const src = path.join(legacy, name);
+        if (!fs.existsSync(src)) continue;
+        fs.copyFileSync(src, path.join(tmp, name));
+        copied = true;
+      }
+      if (!copied) {
+        fs.rmSync(tmp, { recursive: true, force: true });
+        return;
+      }
+      fs.renameSync(tmp, dir);
+    } catch (error) {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      throw error;
+    }
+    fs.writeFileSync(marker, `${new Date().toISOString()}\n`, "utf8");
+  } catch {
+    // A broken migration must never prevent a session from starting.
+  }
 }
 
 /** Engine defaults; a fresh install needs no config file at all. */
@@ -118,6 +161,7 @@ export function normalizeConfig(raw: unknown): CompagnonConfig {
 
 /** Settings from disk; absent, unreadable, corrupt or partial → defaults. */
 export function loadConfig(): CompagnonConfig {
+  migrateLegacyGlobalDir();
   try {
     // Editors on Windows (and some tools) prepend a UTF-8 BOM; JSON.parse rejects it.
     const text = fs.readFileSync(configFilePath(), "utf8").replace(/^\uFEFF/, "");

@@ -203,7 +203,7 @@ les cibles d'écriture détectées dans les commandes shell.
 
 - `.compagnon/**` sous `cwd` et sous chaque parent jusqu'à la racine git
   incluse (ou `cwd` seul s'il n'y a pas de `.git`).
-- `~/.compagnon/**`.
+- `~/.compagnon/opencode/**`.
 - `.sensible-vibes` (legacy) n'est pas exempté.
 - **`pkgDir` n'est jamais une zone exempte.** Le paramètre reste dans la
   signature pour l'API, mais il est ignoré (`void pkgDir`) : le plugin ne doit
@@ -776,7 +776,7 @@ Aucun point d'entrée ne throw :
 
 | Surface | Valeur |
 |---|---|
-| Config | `builderWorktree: "auto" \| "on" \| "off"` (défaut **`auto`**) dans `~/.compagnon/config.json` |
+| Config | `builderWorktree: "auto" \| "on" \| "off"` (défaut **`auto`**) dans `~/.compagnon/opencode/config.json` |
 | Commande | `/compagnon worktree auto\|on\|off` — sauvegarde atomique, lue à chaque run |
 | `status` | affiche `worktree auto (on\|off)`, `worktree on` ou `worktree off` |
 | `auto` | worktree seulement si profil actif, session non off et `mode` non off ; `paused`/absent → main |
@@ -955,7 +955,7 @@ une limite documentée.
 | Multi-ressources inspectées | ✅ | `permissionGateInputs`, tests |
 | Un événement ≤ 1 point de budget | ✅ | `gateTargetReason` appelle `decide` une fois |
 | Exemption `.compagnon/**` | ✅ | `isPathExempt`, tests |
-| Exemption `~/.compagnon/**` | ✅ | `isPathExempt`, tests |
+| Exemption `~/.compagnon/opencode/**` | ✅ | `isPathExempt`, tests |
 | `pkgDir` jamais exempté | ✅ | `void pkgDir`, test review 13 |
 | `.gitignore` et `.git/**` jamais exemptés | ✅ | carve-out, tests |
 | Symlink sur la chaîne zone→cible → non exempté | ✅ | `symlinkBetween` + `lstat` |

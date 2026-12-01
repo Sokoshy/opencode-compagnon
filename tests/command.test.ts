@@ -441,7 +441,7 @@ test("/compagnon worktree sets auto|on|off, validates, restores on failed save, 
 
     // The value is persisted in the sandbox config file.
     const saved = JSON.parse(
-      fs.readFileSync(path.join(sandboxHome, ".compagnon", "config.json"), "utf8"),
+      fs.readFileSync(path.join(sandboxHome, ".compagnon", "opencode", "config.json"), "utf8"),
     ) as Record<string, unknown>;
     assert.equal(saved.builderWorktree, "auto");
 

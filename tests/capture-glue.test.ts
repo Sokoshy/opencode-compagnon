@@ -64,7 +64,7 @@ function withSandbox(fn: (project: string) => Promise<void>): Promise<void> {
 }
 
 function configFile(): string {
-  return path.join(sandboxHome, ".compagnon", "config.json");
+  return path.join(sandboxHome, ".compagnon", "opencode", "config.json");
 }
 
 function writeConfig(patch: Record<string, unknown>): void {
@@ -541,6 +541,7 @@ test("flushSession: off and malformed deps are no-ops; empty quiet turn creates 
 test("flushSession: a broken global deck never throws (learning never blocks)", async () => {
   await withSandbox(async (project) => {
     // A file where the global state directory should be: every deck write fails.
+    fs.mkdirSync(path.dirname(compagnonDir()), { recursive: true });
     fs.writeFileSync(compagnonDir(), "not a directory", "utf8");
     const buffer = createTurnBuffer();
     buffer.record("s1", "write", "completed", { content: "Successfully wrote to src/a.ts" });
@@ -557,6 +558,7 @@ test("flushSession: a failed save keeps the buffer and the turn flags for a retr
     const progress = makeProgress(project);
     const before = fs.readFileSync(progress, "utf8");
     const dir = compagnonDir();
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
     fs.writeFileSync(dir, "not a directory", "utf8");
 
     const buffer = createTurnBuffer();

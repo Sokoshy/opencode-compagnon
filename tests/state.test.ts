@@ -29,9 +29,11 @@ import {
 import { RESTORE_CUSTOM_TYPE, buildRestoreMessage } from "../src/restore.ts";
 import {
   DEFAULT_PORT,
+  HOST_DIR_NAME,
   configFilePath,
   defaultConfig,
   compagnonDir,
+  legacyCompagnonDir,
   loadConfig,
   normalizeConfig,
   saveConfig,
@@ -522,8 +524,8 @@ test("restore never changes state", (t) => {
 
 test("config: defaults when the file is absent", (t) => {
   const home = tempHome(t);
-  assert.equal(compagnonDir(), path.join(home, ".compagnon"));
-  assert.equal(configFilePath(), path.join(home, ".compagnon", "config.json"));
+  assert.equal(compagnonDir(), path.join(home, ".compagnon", HOST_DIR_NAME));
+  assert.equal(configFilePath(), path.join(home, ".compagnon", HOST_DIR_NAME, "config.json"));
   assert.deepEqual(defaultConfig(), {
     level: 1,
     gate: "off",
@@ -535,9 +537,32 @@ test("config: defaults when the file is absent", (t) => {
   assert.deepEqual(loadConfig(), defaultConfig());
 });
 
+test("config: legacy global files migrate once into the host dir", (t) => {
+  tempHome(t);
+  const legacy = legacyCompagnonDir();
+  fs.mkdirSync(legacy, { recursive: true });
+  fs.writeFileSync(path.join(legacy, "config.json"), JSON.stringify({ level: 4, gate: "on" }), "utf8");
+  fs.writeFileSync(path.join(legacy, "deck.json"), JSON.stringify({ version: 1 }), "utf8");
+
+  const loaded = loadConfig();
+  assert.equal(loaded.level, 4);
+  assert.equal(loaded.gate, "on");
+  assert.equal(fs.existsSync(path.join(compagnonDir(), "deck.json")), true);
+  assert.equal(fs.existsSync(path.join(legacy, `.migrated-${HOST_DIR_NAME}`)), true);
+
+  // The legacy file is only a seed; later host edits stay host-local.
+  fs.writeFileSync(configFilePath(), JSON.stringify({ level: 2 }), "utf8");
+  assert.equal(loadConfig().level, 2);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(legacy, "config.json"), "utf8")).level, 4);
+
+  // The marker makes the migration one-shot: a deleted host file is not re-copied.
+  fs.rmSync(configFilePath());
+  assert.deepEqual(loadConfig(), defaultConfig());
+});
+
 test("config: corrupt or partial files keep per-field defaults", (t) => {
-  const home = tempHome(t);
-  const dir = path.join(home, ".compagnon");
+  tempHome(t);
+  const dir = compagnonDir();
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "config.json");
 
@@ -567,7 +592,7 @@ test("config: corrupt or partial files keep per-field defaults", (t) => {
 });
 
 test("config: save is atomic, creates the directory and round-trips", (t) => {
-  const home = tempHome(t);
+  tempHome(t);
   const wanted = {
     level: 3,
     gate: "on" as const,
@@ -579,21 +604,22 @@ test("config: save is atomic, creates the directory and round-trips", (t) => {
   assert.equal(saveConfig(wanted), true);
   assert.deepEqual(loadConfig(), wanted);
   // No temp file left behind, and the file is valid JSON on its own.
-  assert.deepEqual(fs.readdirSync(path.join(home, ".compagnon")), ["config.json"]);
+  assert.deepEqual(fs.readdirSync(compagnonDir()), ["config.json"]);
   assert.deepEqual(JSON.parse(fs.readFileSync(configFilePath(), "utf8")), wanted);
 });
 
 test("config: save returns false instead of throwing", (t) => {
   const home = tempHome(t);
   // A file where the directory should be makes every write fail.
-  fs.writeFileSync(path.join(home, ".compagnon"), "not a directory\n");
+  fs.mkdirSync(path.join(home, ".compagnon"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".compagnon", "opencode"), "not a directory\n");
   assert.equal(saveConfig(defaultConfig()), false);
   assert.deepEqual(loadConfig(), defaultConfig());
 });
 
 test("config: a UTF-8 BOM is ignored on load", (t) => {
-  const home = tempHome(t);
-  const dir = path.join(home, ".compagnon");
+  tempHome(t);
+  const dir = compagnonDir();
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(
     path.join(dir, "config.json"),
@@ -606,7 +632,7 @@ test("config: a UTF-8 BOM is ignored on load", (t) => {
 });
 
 test("config: builderWorktree defaults to auto, maps legacy booleans, round-trips", (t) => {
-  const home = tempHome(t);
+  tempHome(t);
   assert.equal(defaultConfig().builderWorktree, "auto");
   assert.equal(normalizeConfig({ builderWorktree: "auto" }).builderWorktree, "auto");
   assert.equal(normalizeConfig({ builderWorktree: "on" }).builderWorktree, "on");
@@ -621,14 +647,13 @@ test("config: builderWorktree defaults to auto, maps legacy booleans, round-trip
   // Round-trip through disk.
   assert.equal(updateConfig({ builderWorktree: "on" }), true);
   assert.equal(loadConfig().builderWorktree, "on");
-  const file = path.join(home, ".compagnon", "config.json");
-  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).builderWorktree, "on");
+  assert.equal(JSON.parse(fs.readFileSync(configFilePath(), "utf8")).builderWorktree, "on");
   assert.equal(updateConfig({ builderWorktree: "off" }), true);
   assert.equal(loadConfig().builderWorktree, "off");
 });
 
 test("config: updateConfig patches and reports a failed save", (t) => {
-  const home = tempHome(t);
+  tempHome(t);
   assert.equal(updateConfig({ level: 5, mode: "inline" }), true);
   const saved = loadConfig();
   assert.equal(saved.level, 5);
@@ -637,7 +662,7 @@ test("config: updateConfig patches and reports a failed save", (t) => {
   assert.equal(saved.dashboard.port, DEFAULT_PORT);
 
   // A file where the directory should be: the helper reports the failure.
-  const dir = path.join(home, ".compagnon");
+  const dir = compagnonDir();
   fs.rmSync(dir, { recursive: true, force: true });
   fs.writeFileSync(dir, "not a directory\n");
   assert.equal(updateConfig({ level: 2 }), false);

@@ -5,7 +5,7 @@
  * (c) 2026 Khalid Baba, see THIRD-PARTY-NOTICES.md), minus the parts pi owns
  * elsewhere, plus the one thing doc/06 adds on top: `concepts.json`.
  *
- * Owns `~/.compagnon/deck.json` — ONE deck for every project (doc/03
+ * Owns `~/.compagnon/opencode/deck.json` — ONE deck for every project (doc/03
  * §Deux emplacements, doc/06 §Deck SM-2 global): lessons, flashcards, quizzes,
  * activity. Quizzes are always graded here (`answerQuiz`), whether the answer
  * came from the chat (`source: "agent"`) or the local dashboard
@@ -33,7 +33,7 @@
  *   defaulting to `compagnonDir()` for `deckFilePath`/`loadDeck`/`saveDeck`),
  *   never `process.env.LEARN_HOME`: our settings live in `config.json`
  *   (config.ts, D13). Tests inject `fs.mkdtempSync(...)`, so the real
- *   `~/.compagnon/` is never touched.
+ *   `~/.compagnon/opencode/` is never touched.
  * - **No `mode`** and no agents: lwc's `getMode`/`setMode` and the dashboard
  *   header (`setAgent`, `getAgents`, `agentStamp`) are excluded — `mode` is
  *   config.ts's, the header does not exist here. `progress()` therefore never
@@ -334,12 +334,12 @@ export interface ConceptState {
 // 2. Paths, tolerant load, atomic save
 // ===========================================================================
 
-/** Deck path for `dir` (defaults to `~/.compagnon/deck.json`). */
+/** Deck path for `dir` (defaults to `~/.compagnon/opencode/deck.json`). */
 export function deckFilePath(dir: string = compagnonDir()): string {
   return path.join(dir, DECK_FILE_NAME);
 }
 
-/** Derived concepts path for `dir` (defaults to `~/.compagnon/concepts.json`). */
+/** Derived concepts path for `dir` (defaults to `~/.compagnon/opencode/concepts.json`). */
 export function conceptsFilePath(dir: string = compagnonDir()): string {
   return path.join(dir, CONCEPTS_FILE_NAME);
 }

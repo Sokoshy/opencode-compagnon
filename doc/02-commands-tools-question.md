@@ -22,10 +22,10 @@ Elle est toujours enregistrée, même quand la session est « off ». La sous-co
 | `/compagnon learn [texte]` | Renvoie un prompt dans la même session avec le texte après `learn`, les `files`/`agents` d'origine, et le skill `compagnon` ajouté s'il manque. | Aucune écriture par la commande ; l'agent peut ensuite écrire `.compagnon/`. | Ignoré silencieusement. |
 | `/compagnon status` | Répond avec gate/budget/ship de la session, URL dashboard (et `detached`), état découvert, profil actif/inactif, décision pendante, mode et niveau. | Lecture seule. | Fonctionne ; la réponse commence par `session off (memory only) — /compagnon on to resume; `. |
 | `/compagnon gate on\|off` | Arme ou désarme le gate de **cette session** en mémoire. | Mémoire seulement (`gateStates`) ; `config.json` n'est pas modifié. | Ignoré silencieusement. |
-| `/compagnon level 0..5` | Change le niveau du dial et synchronise le mode. | `~/.compagnon/config.json` (`level`), sauvegarde atomique. | Ignoré silencieusement. |
-| `/compagnon mode sidecar\|inline\|light\|off` | Change le mode et synchronise le niveau. | `~/.compagnon/config.json` (`mode`), sauvegarde atomique. | Ignoré silencieusement. |
-| `/compagnon model <provider/model[#variant]>\|inherit` | Change le modèle du builder. | `~/.compagnon/config.json` (`builderModel`), sauvegarde atomique. | Ignoré silencieusement. |
-| `/compagnon worktree auto\|on\|off` | Règle le mode worktree du builder (`auto` = profil actif seulement). | `~/.compagnon/config.json` (`builderWorktree`), sauvegarde atomique. | Ignoré silencieusement. |
+| `/compagnon level 0..5` | Change le niveau du dial et synchronise le mode. | `~/.compagnon/opencode/config.json` (`level`), sauvegarde atomique. | Ignoré silencieusement. |
+| `/compagnon mode sidecar\|inline\|light\|off` | Change le mode et synchronise le niveau. | `~/.compagnon/opencode/config.json` (`mode`), sauvegarde atomique. | Ignoré silencieusement. |
+| `/compagnon model <provider/model[#variant]>\|inherit` | Change le modèle du builder. | `~/.compagnon/opencode/config.json` (`builderModel`), sauvegarde atomique. | Ignoré silencieusement. |
+| `/compagnon worktree auto\|on\|off` | Règle le mode worktree du builder (`auto` = profil actif seulement). | `~/.compagnon/opencode/config.json` (`builderWorktree`), sauvegarde atomique. | Ignoré silencieusement. |
 | `/compagnon ship [minutes] <raison>` | Désarme temporairement le gate de la session pendant `minutes` (défaut 10, plafond 24 h) avec une raison obligatoire. | Mémoire seulement (`shipUntil`, `shipReason` de la session). | Ignoré silencieusement. |
 | `/compagnon pause` | Écrit `Learning mode: paused` dans le `profile.md` du projet. | Projet : `.compagnon/profile.md`. | Ignoré silencieusement. |
 | `/compagnon resume` | Écrit `Learning mode: active`, puis envoie un rappel synthétique pour re-présenter un checkpoint en attente. | Projet : `profile.md` ; rappel `ctx.session.synthetic` (`compagnon-resume`). | Ignoré silencieusement. |
@@ -207,7 +207,7 @@ Avec `<empreinte>`, `resetNotes` vérifie d'abord que l'empreinte correspond enc
 - `failed` → message d'échec et chemin de sauvegarde s'il existe ;
 - `preview` (cas résiduel) → affiche la preview sans écrire.
 
-Une empreinte d'un autre projet ou d'un état modifié est refusée avant toute écriture. Le deck global `~/.compagnon/` n'est pas touché ; seules les trois notes du projet le sont, et les liens symboliques ne sont pas suivis.
+Une empreinte d'un autre projet ou d'un état modifié est refusée avant toute écriture. Le deck global `~/.compagnon/opencode/` n'est pas touché ; seules les trois notes du projet le sont, et les liens symboliques ne sont pas suivis.
 
 #### `dashboard on|off|open`
 
@@ -670,13 +670,13 @@ Ne pas confondre avec le rappel de cartes dues : celui-ci est un `ctx.session.sy
 
 | Donnée | Emplacement | Durée |
 |---|---|---|
-| `level`, `mode`, `builderModel`, `builderWorktree` | `~/.compagnon/config.json` | Persistante ; sauvegarde atomique, fichier `0600`. |
+| `level`, `mode`, `builderModel`, `builderWorktree` | `~/.compagnon/opencode/config.json` | Persistante ; sauvegarde atomique, fichier `0600`. |
 | `gate`, `ship` | `gateStates` en mémoire, par session | Perdus au redémarrage/`/reload` ou au `/compagnon off` de la session ; jamais lus depuis `config.gate`. |
 | Off/on | `offSessions` en mémoire | Perdu au redémarrage/`/reload`. |
 | Buffer de capture, approbations, formulaires suivis, dernière question | Maps/Sets en mémoire | Perdus au cleanup, au off ou au redémarrage. |
 | Ligne `Learning mode:` (`paused` ou `active`) | `.compagnon/profile.md` | Persistant. |
 | Notes réinitialisées | `.compagnon/{profile,progress,project-map}.md` + `backups/reset-*` | Persistant. |
-| Leçons, cartes, quiz | `~/.compagnon/deck.json` | Persistant ; un deck global pour tous les projets. |
+| Leçons, cartes, quiz | `~/.compagnon/opencode/deck.json` | Persistant ; un deck global pour tous les projets. |
 | Dashboard | Serveur loopback + URL en mémoire | Arrêté au cleanup ; jamais démarré au setup. |
 
 Le setup lit `config` une fois. Les commandes `level`, `mode`, `model` et `worktree` modifient l'objet en mémoire puis écrivent le fichier ; les autres commandes ne écrivent pas `config.json`. Le dashboard utilise l'objet `config` chargé au setup pour `port`, d'où la nécessité d'un `/reload` après une édition manuelle. `builderModel` et `builderWorktree` sont relus à chaque run du builder.

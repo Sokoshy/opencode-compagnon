@@ -13,7 +13,7 @@
  * Constraints (doc/09): no pi/TypeBox import, never throws, deterministic for
  * a given (stateDir, skillDir, shaky) triple. The shaky list is an OPTIONAL
  * third argument so a caller (or a test) can inject it; when it is omitted
- * the list is read fail-open from `~/.compagnon/` — the historical "no
+ * the list is read fail-open from `~/.compagnon/opencode/` — the historical "no
  * filesystem read" rule is deliberately relaxed for this one bounded read
  * (doc/03 asks for it, doc/06 owns the data, and capture/glue are the only
  * callers of the restore). A read, parse or derivation problem simply omits
@@ -136,7 +136,7 @@ export function shakyConceptsLine(shaky: readonly string[]): string {
  * `stateDir` is the resolved `.compagnon/` (or legacy `.sensible-vibes/`)
  * directory, `skillDir` the package's `skills/compagnon` directory, and the
  * optional `shaky` the concept names to name (defaults to
- * `readShakyConcepts()`, i.e. `~/.compagnon/concepts.json`). The text only
+ * `readShakyConcepts()`, i.e. `~/.compagnon/opencode/concepts.json`). The text only
  * tells the model which files to read and how to treat them — it never quotes
  * the learner's notes, so a paused or pending state cannot leak content into
  * context, and a long history cannot grow the message.

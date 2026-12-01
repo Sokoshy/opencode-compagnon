@@ -97,7 +97,7 @@ Au `setup`, le plugin :
   par session.
 
 `config.dashboard` est lu une seule fois au `setup` : changer le port dans
-`~/.compagnon/config.json` nécessite un reload. `config.gate`
+`~/.compagnon/opencode/config.json` nécessite un reload. `config.gate`
 n'alimente jamais l'état du gate.
 
 ## 3. Commandes de base
@@ -112,7 +112,7 @@ cd /home/sokoslay/Documents/Projects/Opencode/Plugins/compagnon
 |---|---|---|
 | `bun install` | installe le SDK et les dépendances de développement | `node_modules/` créé ou à jour |
 | `bun run typecheck` | `tsc --noEmit` sur `src/` et `tests/` | code de sortie `0`, aucune erreur |
-| `bun test` | exécute toute la suite | `346 pass`, `0 fail`, `18 files` |
+| `bun test` | exécute toute la suite | `347 pass`, `0 fail`, `18 files` |
 | `bun test tests/gate.test.ts` | exécute un seul fichier | passe selon le fichier ciblé |
 
 Résultat vérifié sur `fix/review-findings` :
@@ -125,17 +125,17 @@ $ tsc --noEmit
 $ bun test
 bun test v1.4.5 (a7733435c)
 
- 346 pass
+ 347 pass
  0 fail
-Ran 346 tests across 18 files. [1.59s]
+Ran 347 tests across 18 files. [1.59s]
 ```
 
-Le total de 346 correspond aux 346 tests répartis dans les 18 fichiers.
+Le total de 347 correspond aux 347 tests répartis dans les 18 fichiers.
 Le temps d'exécution dépend de la machine.
 
 ### Isolation des tests
 
-Les tests ne doivent jamais écrire dans le vrai `~/.compagnon/` :
+Les tests ne doivent jamais écrire dans le vrai `~/.compagnon/opencode/` :
 
 - `tests/scaffold.test.ts` et `tests/off.test.ts` importent le plugin après
   avoir mocké `node:os` (`mock.module("node:os", ...)`) avec un `homedir()`
@@ -260,9 +260,9 @@ simulé ou testent les modules purs directement.
 | `dashboard-lifecycle.test.ts` | 10 | Cycle Phase 7 : cache/fallback, aucun démarrage à la construction, `start` notifie sans navigateur, `open` démarre/ouvre, auto-start silencieux, `detached`, `stop` idempotent, erreurs avalées, cleanup. |
 | `off.test.ts` | 11 | Phase 8 : off silence tout, disque/reload intacts, annulation builder sans rapport, off avant approbation, suppression de session, `form.created`/clé unifiée, approbations non créditées entre sessions, location filter, gate par session. |
 | `coherence.test.ts` | 8 | Cohérence finale : format du rapport quiz, `takeUnreported` une seule fois dans `context`, livraison même profil inactif, off ne consomme rien, `setLearningModeLine`, pause/resume, reset par commande. |
-| `worktree.test.ts` | 11 | Mode worktree du builder (`builderWorktree`) : miroir du tree sale (suivis + untracked), commit baseline, patch et apply au main, apply depuis la racine Git quand `cwd` est un sous-dossier, binaire non-UTF-8, conflit réel → worktree + patch conservés, échec builder avec/sans changements, `off`/`session.deleted`/cleanup → suppression forcée. Répertoires Git temporaires (`mkdtemp`), pas de vrai `~/.compagnon`. |
+| `worktree.test.ts` | 11 | Mode worktree du builder (`builderWorktree`) : miroir du tree sale (suivis + untracked), commit baseline, patch et apply au main, apply depuis la racine Git quand `cwd` est un sous-dossier, binaire non-UTF-8, conflit réel → worktree + patch conservés, échec builder avec/sans changements, `off`/`session.deleted`/cleanup → suppression forcée. Répertoires Git temporaires (`mkdtemp`), pas de vrai `~/.compagnon/opencode`. |
 
-Total : **346 tests dans 18 fichiers**, dont la suite worktree (§8).
+Total : **347 tests dans 18 fichiers**, dont la suite worktree (§8).
 
 Conventions à respecter en ajoutant un test :
 
@@ -299,7 +299,7 @@ Conventions à respecter en ajoutant un test :
    bun test
    ```
 
-   Attendu : `346 pass`, `0 fail`, `18 files` tant que la suite n'a pas changé.
+   Attendu : `347 pass`, `0 fail`, `18 files` tant que la suite n'a pas changé.
 
 5. **Recharger** avec `/reload` ou l'appel API du §4. Un reload est nécessaire
    après toute modification de `src/index.ts` ou des modules importés au
@@ -334,7 +334,7 @@ Conventions à respecter en ajoutant un test :
 8. **Vérifier Git** : `git status`, `git diff`, aucun `node_modules/`, aucun
    shim, aucun log. Le shim est hors dépôt et ne doit pas être ajouté au paquet.
 
-### Ne pas polluer le vrai `~/.compagnon`
+### Ne pas polluer le vrai `~/.compagnon/opencode`
 
 Les tests automatisés sont sandboxés. Pour un smoke manuel qui crée une leçon,
 un quiz ou une carte, utiliser un `HOME` temporaire pour l'instance OpenCode, ou
@@ -415,9 +415,9 @@ chaque correctif et son test.
 - [ ] `bun install` ; vérifier la version résolue de `@opencode/plugin` et
       décider si un lockfile doit être versionné pour la reproductibilité.
 - [ ] `bun run typecheck` → code de sortie 0.
-- [ ] `bun test` → `346 pass`, `0 fail`, `18 files` (ou mettre à jour ce document
+- [ ] `bun test` → `347 pass`, `0 fail`, `18 files` (ou mettre à jour ce document
       et le total si la suite a changé).
-- [ ] Vérifier qu'aucun test n'a écrit dans le vrai `~/.compagnon/` (liste ou
+- [ ] Vérifier qu'aucun test n'a écrit dans le vrai `~/.compagnon/opencode/` (liste ou
       horodatage avant/après, ou exécution avec un `HOME` temporaire).
 - [ ] Installer avec la configuration propre (`plugins`), **pas** avec le shim,
       puis `/reload`.

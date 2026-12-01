@@ -100,7 +100,7 @@
  * │     expiration (re-armement auto)                                        │
  * │ 21. bash `mv a .compagnon/b`                   → ALLOW (dest exemptée,   │
  * │     best effort) ; `cp .compagnon/a /etc/x`    → DENY (dest non exempt)  │
- * │ 22. write ~/.compagnon/config.json           → ALLOW ; write dans      │
+ * │ 22. write ~/.compagnon/opencode/config.json  → ALLOW ; write dans      │
  * │     pkgDir → DENY (jamais exempté) ; write <pkgDir>/.gitignore → DENY  │
  * │ 23. entrée malformée (path non-string, command non-string, state cassé) │
  * │     → jamais de throw : fail-open (allow) ou deny explicite             │
@@ -137,6 +137,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
+import { compagnonDir } from "./config.ts";
 
 // ===========================================================================
 // 1. CŒUR PUR
@@ -260,7 +262,7 @@ function candidateRoots(cwd: string): string[] {
 
 /**
  * Exemption de chemin (toujours, même sans approbation) :
- * `.compagnon/**` (sous cwd ou un parent jusqu'à la racine git) et `~/.compagnon/**`.
+ * `.compagnon/**` (sous cwd ou un parent jusqu'à la racine git) et `~/.compagnon/opencode/**`.
  * Résout le chemin (path.resolve tue les `..`), étend `~`, refuse le contournement
  * par symlink (lstat sur toute la chaîne zone→cible), par hard link (statSync :
  * nlink > 1 → inode partagé hors zone), et carve-out `.gitignore`/`.git` (jamais
@@ -274,7 +276,7 @@ export function isPathExempt(p: string, cwd: string, pkgDir: string): boolean {
     if (abs === "~" || abs.startsWith("~/")) abs = path.join(os.homedir(), abs.slice(1));
     abs = path.resolve(cwd, abs); // absolu + normalisé ; `..` neutralisé ici
     const zones: string[] = candidateRoots(cwd).map((d) => path.join(d, ".compagnon"));
-    zones.push(path.join(os.homedir(), ".compagnon"));
+    zones.push(compagnonDir());
     void pkgDir; // jamais une zone d'exemption
     for (const zone of zones) {
       if (!isWithin(abs, zone)) continue;
