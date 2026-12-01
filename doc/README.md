@@ -8,9 +8,9 @@ Port OpenCode V2 de `pi-compagnon` : apprentissage par construction, checkpoints
 |---|---|
 | [00-overview.md](00-overview.md) | But, cible technique, arborescence réelle, chargement, démarrage, tableau des phases et limites connues. |
 | [01-architecture.md](01-architecture.md) | Découpage de `src/`, rôles des modules purs et des gluons, flux `setup` → hooks/événements → cleanup. |
-| [02-commands-tools-question.md](02-commands-tools-question.md) | Commande `/compagnon` et sous-commandes, outils `compagnon_*`, contrat de `question` et règle d'approbation exacte. |
+| [02-commands-tools-question.md](02-commands-tools-question.md) | Commande `/compagnon` et sous-commandes (dont `worktree on\|off`), outils `compagnon_*`, contrat de `question` et règle d'approbation exacte. |
 | [03-state-capture-dashboard.md](03-state-capture-dashboard.md) | Découverte de `.compagnon/`, restauration, capture de tour, deck/concepts SM-2 et dashboard HTTP local. |
-| [04-gate-builder-security.md](04-gate-builder-security.md) | Gate deny-only par session, exemptions de chemins, analyse bash, shape-check des niveaux ≥ 3, builder subagent et invariants de sécurité. |
+| [04-gate-builder-security.md](04-gate-builder-security.md) | Gate deny-only par session, exemptions de chemins, analyse bash, shape-check des niveaux ≥ 3, builder subagent (mode main ou worktree) et invariants de sécurité. |
 | [05-development-testing.md](05-development-testing.md) | Prérequis Bun/TypeScript, lancement des tests et du typecheck, conventions, état Git et checklist de vérification. |
 | [06-review-fixes.md](06-review-fixes.md) | Journal des findings de review : finding → correctif → test, et limites restantes. |
 
@@ -19,6 +19,7 @@ Port OpenCode V2 de `pi-compagnon` : apprentissage par construction, checkpoints
 - **Phases 0 à 8 livrées** : socle plugin, restauration, `question`, outils d'apprentissage, gate, capture, builder, dashboard, off/on.
 - **Phase 9 (TUI) non faite** : aucune interface terminal dédiée dans ce dépôt.
 - **Fixes de review appliqués** sur la branche `fix/review-findings` : gate multi-ressources et par session, shape-check, suivi `form.created`, rapport `takeUnreported` dans `context`, filtre de location, annulation du builder, concurrence/CSP/BUILD du dashboard, sauvegarde de config et reset, tests sandboxés. Le journal détaillé est dans [06-review-fixes.md](06-review-fixes.md).
+- **Mode worktree du builder livré** (`src/worktree.ts`, config `builderWorktree`, `/compagnon worktree on|off`, `status`) : le builder tourne dans un worktree Git jetable, patch appliqué au main **avant** suppression du worktree ; échec d'apply → worktree + patch conservés, aucun code perdu. Cycle, invariants et limites (dépendances absentes, conflit d'apply, tree sale, concurrence) : [04](04-gate-builder-security.md) §8.8.
 
 ## Vérification rapide
 
@@ -28,7 +29,7 @@ bun run typecheck
 bun test
 ```
 
-État vérifié sur `fix/review-findings` : `bun run typecheck` passe et `bun test` rapporte **327 tests réussis sur 17 fichiers** (0 échec).
+État vérifié sur `fix/review-findings` : `bun run typecheck` passe et `bun test` rapporte **346 tests réussis sur 18 fichiers** (0 échec).
 
 ## Dépôt local
 
@@ -38,4 +39,4 @@ bun test
 
 Ces documents décrivent le code de la branche `fix/review-findings`, qui part du commit source `a222fb0` (`feat: port pi-compagnon to OpenCode V2`) et des commits de documentation/tests `f242527` et `a313613`. Les correctifs de review sont présents dans l'arbre de travail et ne sont pas encore commités au moment de cette rédaction. En cas d'écart, le code fait foi.
 
-Le journal [06-review-fixes.md](06-review-fixes.md) est la trace finding → correctif → test ; les limites qui restent réelles y sont listées avec les autres documents.
+Le journal [06-review-fixes.md](06-review-fixes.md) est la trace finding → correctif → test ; les limites qui restent réelles y sont listées avec les autres documents. Le mode worktree du builder est documenté selon le contrat visé pendant son implémentation ; en cas d'écart, le code fait foi.

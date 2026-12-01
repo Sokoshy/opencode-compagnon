@@ -9,9 +9,10 @@ Sources de vérité :
 - `src/permission-gate.ts` — glue `permission.evaluate`, deny-only, multi-ressources.
 - `src/question.ts` — détection exacte de l'approbation et suivi `form.created`.
 - `src/builder.ts` — agent et contrôleur du builder.
+- `src/worktree.ts` — mode worktree du builder : miroir, baseline, patch, apply.
 - `src/index.ts` — câblage OpenCode (hooks, commandes, événements).
 - `src/dial.ts` — `shapeCheckAddedText`, `syncLevelMode`.
-- Tests : `tests/gate.test.ts`, `tests/permission-gate.test.ts`, `tests/question.test.ts`, `tests/builder.test.ts`, `tests/off.test.ts`.
+- Tests : `tests/gate.test.ts`, `tests/permission-gate.test.ts`, `tests/question.test.ts`, `tests/builder.test.ts`, `tests/off.test.ts`, `tests/worktree.test.ts`.
 
 **Verdict : le gate est un verrou pédagogique, pas une barrière de sécurité.**
 Il ne prétend pas arrêter le harnais lui-même : `codemode` passe toujours, un
@@ -583,12 +584,25 @@ Un checkpoint d'implémentation approuvé est délégué au sous-agent interne
 - suppression de l'enfant ;
 - rapport synthétique au parent, étiqueté DATA.
 
-Aucun processus externe, aucun `hc`/`herdr`, aucun mode inline, aucun
-`child_process`/`spawn`, aucune commande `/compagnon builder`. Le test
-`tests/builder.test.ts` vérifie l'absence de `node:child_process`, `spawn`,
-`exec`, `hc`, `ctx.shell` et de la sous-commande `builder` dans `builder.ts` et
-`index.ts`. Le champ `builderModel` choisit le modèle du builder ; il ne change
-pas le mécanisme : le builder est toujours le sous-agent natif.
+Aucun processus externe, aucun `hc`/`herdr`, aucun mode inline, aucune commande
+`/compagnon builder`. Le test `tests/builder.test.ts` vérifie l'absence de
+`node:child_process`, `spawn`, `exec`, `hc`, `ctx.shell` et de la sous-commande
+`builder` dans `builder.ts` et `index.ts`. Le champ `builderModel` choisit le
+modèle du builder ; il ne change pas le mécanisme : le builder est toujours le
+sous-agent natif. En mode worktree uniquement, `src/worktree.ts` exécute des
+commandes Git fixes via `execFileSync` (jamais de shell, jamais de commande
+construite depuis une entrée du modèle).
+
+Le périmètre d'écriture du builder dépend du réglage `builderWorktree`
+(`/compagnon worktree on|off`, défaut `off`) :
+
+- **off (défaut)** : l'enfant travaille dans `cwd`, le répertoire de la session
+  parente ;
+- **on** : l'enfant travaille dans un worktree Git jetable et le plugin
+  rapporte le patch au main — cycle, échecs et invariants en §8.8. En mode
+  worktree, les commandes Git (miroir, baseline, patch, `apply --binary`) sont
+  exécutées par le plugin avec des arguments fixes dans `worktree.ts`, jamais
+  par le builder.
 
 ### 8.2 Agent `compagnon-builder`
 
@@ -620,6 +634,11 @@ comme des **données**, interdit de toucher `.compagnon/`, demande de lancer les
 tests si possible, et impose un rapport final (fichiers modifiés, décisions,
 tests/résultats). Il interdit toute conversation pédagogique, toute question et
 tout sous-agent.
+
+En mode worktree, `.compagnon/` peut être absent du worktree : le prompt est
+alors **autonome** — la step du prompt fait foi, le builder ne doit pas dépendre
+de `progress.md` (§8.8), et son rapport dit s'il n'a pas pu lancer les tests
+faute de dépendances.
 
 Limite : l'ajout du deny ne supprime pas d'éventuelles règles permissives
 `subagent` préexistantes ; la résolution finale appartient à OpenCode.
@@ -668,6 +687,9 @@ Détails :
   `fichier (+ajouts/-suppressions, statut)` suivi du patch.
 - `session.remove` est dans un `finally` : l'enfant est retiré même si le
   prompt, l'attente, le contexte ou le diff échoue.
+- En mode worktree, la seule différence du flux est `location.directory` :
+  l'enfant est créé dans le worktree, la baseline est le commit temporaire du
+  worktree et le diff final est calculé depuis ce commit (§8.8).
 - Le rapport synthétique est best-effort : une erreur de `synthetic` est
   avalée et ne change pas `ok`.
 
@@ -748,6 +770,90 @@ Aucun point d'entrée ne throw :
 - `vcs.diff` en échec → diff vide ;
 - `synthetic` en échec → avalé.
 
+### 8.8 Mode worktree (`builderWorktree`)
+
+#### Activation
+
+| Surface | Valeur |
+|---|---|
+| Config | `builderWorktree` (booléen, défaut **`false`**) dans `~/.compagnon/config.json` |
+| Commande | `/compagnon worktree on\|off` — sauvegarde atomique, lue à chaque run |
+| `status` | affiche `worktree on\|off` |
+| Session off | sous-commande ignorée comme `model` ou `ship` |
+
+Sans le mode, tout ce qui précède s'applique tel quel : l'enfant travaille
+dans `cwd` et le rapport est le working tree du main. Le mode ne change ni
+l'agent, ni le modèle (`builderModel`), ni le gate, ni le dashboard.
+
+#### Cycle d'un run en mode worktree
+
+1. **Création** : `git rev-parse --show-toplevel` depuis `cwd` donne la racine
+   Git, puis `ctx.worktree.create({ projectID, from: <git root>, directory:
+   <parent temporaire>, name, branch: "HEAD" })` — un worktree jetable posé
+   sur le commit `HEAD` courant. L'API `ctx.worktree` est project-scoped ;
+   `directory` est le parent et le serveur ajoute `name` (suffixe de collision
+   possible). Le chemin réel vient du résultat de `create`.
+2. **Miroir du tree sale** : le main peut être sale. Le plugin copie dans le
+   worktree les changements suivis (`git diff HEAD --binary`) et les fichiers
+   untracked, pour que le builder parte de l'état exact du main.
+3. **Baseline** : le plugin crée un **commit baseline temporaire** dans le
+   worktree — la référence « avant le run ».
+4. **Session enfant** : même cycle qu'en §8.3, sauf `location.directory =
+   <worktree>` : le builder écrit dans le worktree, jamais dans le main.
+5. **Retour au main (succès)** : le plugin calcule le patch depuis la
+   baseline — le travail du builder, rien d'autre — et l'applique au main avec
+   `git -C <git root> apply --binary`, puis supprime le worktree
+   (`ctx.worktree.remove({ projectID, directory, force: true })`).
+6. **Rapport** : même contrat DATA qu'en §8.4 ; le diff est le patch appliqué
+   au main et ne peut donc plus contenir de changements antérieurs au run.
+
+#### Échecs et annulations
+
+| Cas | Worktree | Code |
+|---|---|---|
+| Apply réussi | supprimé (`force: true`) | patch appliqué au main |
+| **Apply échoué** (conflit, main bougé) | **conservé** | **aucun code perdu** : le worktree reste disponible (patch régénérable depuis la baseline), le rapport donne son chemin |
+| Builder échoué, aucun changement | supprimé | le rapport d'échec demande de re-présenter le checkpoint |
+| Builder échoué, changements présents | conservé | les changements restent inspectables dans le worktree |
+| `off` / `session.deleted` / cleanup | supprimé en force | l'enfant est interrompu et retiré, aucun rapport ; le travail non appliqué du worktree est détruit (contrairement au mode main, où les changements partiels restent dans l'arbre) |
+
+#### Invariants du mode
+
+- **Apply avant suppression** : le worktree n'est jamais supprimé avant que le
+  patch ait été appliqué au main, ou explicitement conservé suite à un échec
+  d'apply.
+- **Pas de perte de code sur échec** : l'échec d'apply conserve le worktree
+  (le patch reste régénérable depuis la baseline) ; le rapport contient son
+  chemin. Le builder qui échoue garde aussi son worktree s'il a écrit quelque
+  chose. Une annulation
+  explicite (`off`, `session.deleted`, cleanup) est l'exception : le worktree
+  est supprimé en force et le travail non appliqué est perdu, comme documenté
+  dans la table ci-dessus.
+- **Pas de shell arbitraire** : les commandes Git (miroir, baseline, patch,
+  `apply --binary`) sont lancées par le plugin avec des arguments fixes dans
+  `worktree.ts` ; le builder n'obtient aucun shell ni aucune permission
+  supplémentaire.
+- **Isolation = convention, pas frontière de sécurité** : le prompt demande au
+  builder d'écrire dans le worktree, et le plugin n'applique que le patch au
+  main. Mais le builder contourne le gate et garde les droits du processus ; un
+  chemin absolu reste possible. Le worktree réduit les collisions, il ne
+  sandboxe pas le modèle.
+
+#### Limites propres au mode
+
+- **Dépendances absentes** : un worktree frais n'a pas `node_modules/`,
+  `.venv/` ni `target/`. Le builder ne peut lancer les tests que si les
+  dépendances y sont présentes ; sinon son rapport le dit. Les tests de
+  référence tournent dans le **main**, après application du patch.
+- **Prompt autonome** : `.compagnon/` peut être absent du worktree ; la step
+  du prompt fait foi, le builder ne doit pas dépendre de `progress.md`.
+- **Tree sale** : le miroir photographie l'état au début du run ; un main qui
+  bouge pendant le run n'est ni re-miroité, ni protégé d'un conflit d'apply.
+- **Concurrence multi-sessions** : deux sessions parentes lancent deux
+  worktrees distincts (les diffs ne se mélangent plus, cf. §9.10), mais les
+  `apply` concurrents sur le même main peuvent entrer en conflit : le premier
+  gagne, le second échoue et conserve worktree + patch (voir ci-dessus).
+
 ---
 
 ## 9. Risques et limites connues
@@ -815,6 +921,15 @@ Aucun point d'entrée ne throw :
     scripts shebang et certaines formes très exotiques échappent à l'analyse.
     Le gate est un verrou pédagogique, pas une sandbox.
 
+15. **Mode worktree : dépendances, conflit d'apply, tree sale, concurrence.**
+    Un worktree frais n'a pas `node_modules`/`.venv`/`target` (tests
+    possibles seulement si les dépendances y sont, sinon le rapport le dit,
+    tests de référence dans le main après apply) ; un main qui bouge pendant
+    le run provoque un conflit d'apply (worktree + patch conservés, chemins
+    dans le rapport) ; le miroir du tree sale est une photographie du début du
+    run ; deux sessions sur le même dépôt appliquent leurs patches en
+    concurrence. Détail en §8.8.
+
 ---
 
 ## 10. Tableau des invariants
@@ -881,6 +996,14 @@ une limite documentée.
 | Pré-exemption shell identique à `decide` | ✅ | `bashExemptWithoutBudget` partagé |
 | Message de deny sans secret | ⚠️ | 200 chars de commande inclus |
 | Rapport builder non injectable | ⚠️ | étiquette DATA, pas de garantie |
+| Worktree opt-in, défaut off | ✅ | `builderWorktree: false` ; `/compagnon worktree on\|off` ; `status` l'affiche |
+| Apply au main **avant** suppression du worktree | ✅ | cycle §8.8 ; suppression seulement après apply réussi |
+| Échec d'apply → worktree + patch conservés | ✅ | chemins dans le rapport ; aucun code perdu |
+| Builder échoué sans changement → worktree supprimé | ✅ | conservé s'il a écrit (§8.8) |
+| `off`/`session.deleted`/cleanup → enfant interrompu, worktree supprimé en force | ✅ | §8.8 table des échecs |
+| Git à arguments fixes, pas de shell arbitraire | ✅ | miroir/baseline/patch/apply exécutés par le plugin dans `worktree.ts` |
+| Prompt builder autonome en mode worktree | ✅ | la step du prompt fait foi ; `.compagnon/` non requis |
+| Tests : dépendances absentes signalées | ⚠️ | le builder teste seulement si `node_modules`/`.venv`/`target` existent ; tests de référence dans le main |
 
 ---
 
@@ -896,6 +1019,10 @@ une limite documentée.
   `execute.after`, `answers` natives, dédoublonnage, listener/fallback.
 - `tests/builder.test.ts` — upsert agent, helpers, baseline/diff, ordre du flux,
   modèle, erreurs, cancel, cleanup, `session.deleted`, bypass gate.
+- `tests/worktree.test.ts` — mode worktree (livré avec la
+  fonctionnalité) : miroir du tree sale, commit baseline, patch et apply,
+  échec d'apply conservé, échec builder avec/sans changements, annulation et
+  cleanup forcés.
 - `tests/off.test.ts` — no-op off, gate par session, formulaires oubliés,
   approvals non créditées entre sessions, location filter, annulation builder.
 

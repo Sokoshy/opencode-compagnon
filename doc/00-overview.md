@@ -18,7 +18,7 @@ Les détails de chaque brique sont dans les documents spécialisés : [01-archit
 - Point d'entrée : `src/index.ts`, `Plugin.define({ id: "compagnon", setup })`.
 - SDK : `@opencode/plugin` (`^2.0.7`, résolu en `2.4.3` dans l'installation constatée) est la seule dépendance runtime.
 - Langage : TypeScript strict, modules ESNext, imports `.ts` directs (`tsconfig.json`, `noEmit`).
-- Tests : Bun (`bun test`, **327 tests / 17 fichiers**) ; typecheck : `tsc --noEmit`.
+- Tests : Bun (`bun test`, **346 tests / 18 fichiers**) ; typecheck : `tsc --noEmit`.
 - État global : `~/.compagnon/` (`config.json`, `deck.json`, `concepts.json`) ; état projet : `.compagnon/` (ou legacy `.sensible-vibes/`) dans la frontière Git.
 
 ## Arborescence réelle
@@ -40,12 +40,13 @@ compagnon/
 │   ├── capture-glue.ts        # buffer par tour, flush sur événements, rappel des cartes dues
 │   ├── build-log.ts           # ajout mécanique sous "## Build log" de progress.md (atomique)
 │   ├── builder.ts             # sous-agent compagnon-builder : session enfant, diff, rapport DATA
+│   ├── worktree.ts            # mode worktree du builder : miroir, baseline, patch, apply au main
 │   ├── model.ts               # références provider/model[#variant] du builder
 │   ├── dashboard-server.ts    # serveur HTTP loopback + API JSON du dashboard
 │   ├── dashboard-lifecycle.ts # auto-start du serveur, open navigateur, cache HTML
 │   ├── profile.ts             # ligne "Learning mode:" (pause/resume)
 │   └── reset.ts               # reset des notes : aperçu, empreinte, sauvegarde, remplacement atomique
-├── tests/                     # 17 fichiers de tests Bun (327 tests, voir 05-development-testing)
+├── tests/                     # 18 fichiers de tests Bun (346 tests, voir 05-development-testing)
 ├── skills/
 │   ├── compagnon/             # SKILL.md, behavior.md, onboarding.md, state-templates.md
 │   └── compagnon-review/      # SKILL.md (révision et quiz en chat)
@@ -79,7 +80,7 @@ Le plugin se charge comme un paquet local OpenCode V2 :
 - **Gate** : **off par défaut, par session**. `/compagnon gate on` l'arme pour la session courante ; `/compagnon ship [minutes] <raison>` ouvre une fenêtre temporaire ; `/compagnon gate off` le désarme. Dans le câblage livré, une approbation d'étape passe par le builder, pas par un budget d'écriture du parent (détail : [04](04-gate-builder-security.md)).
 - **Dashboard** : le serveur démarre automatiquement à la première `compagnon_lesson create` (silencieusement, sans navigateur). `/compagnon dashboard on|off|open` démarre/arrête le serveur ou ouvre l'URL dans le navigateur par défaut. Le serveur écoute en loopback sur le port `4747` par défaut.
 - **État** : `.compagnon/profile.md`, `progress.md`, `project-map.md` dans le projet ; le deck et les concepts sont globaux dans `~/.compagnon/`.
-- **`/compagnon status`** : résume gate de la session, budget, ship, dashboard (avec mention `detached` si servi par une autre session), état découvert, décision pendante, modèle du builder, mode et niveau.
+- **`/compagnon status`** : résume gate de la session, budget, ship, dashboard (avec mention `detached` si servi par une autre session), état découvert, décision pendante, modèle du builder, worktree du builder (`worktree on|off`), mode et niveau.
 
 La liste exhaustive des sous-commandes et outils est dans [02](02-commands-tools-question.md).
 
@@ -107,7 +108,8 @@ La liste exhaustive des sous-commandes et outils est dans [02](02-commands-tools
 - **Le niveau 0–5 n'est pas injecté dans le contexte** : il est stocké/affiché, sert au shape-check ≥ 3 et force `mode off` au niveau 0 ; le reste du dial est une consigne pédagogique, pas une barrière runtime.
 - **`question` runtime dépend de l'hôte** : les tests simulent `form.replied` et `execute.after` ; si le résultat réel de `question` n'expose pas la valeur exacte, seul `form.replied` peut approuver, jamais `execute.after` seul.
 - **Texte libre exact** : un texte personnalisé saisi exactement `Implement this step` est indistinguable de l'option ; le contrat repose sur la valeur exacte, pas sur la provenance.
-- **Builder = DATA, pas confiance** : le rapport du builder est injecté comme données, borné (20 fichiers / 50 k caractères de diff, 20 k de texte) et doit être validé par l'apprenant. Son diff est une photographie du working tree : il peut inclure des changements antérieurs au run. La session enfant contourne volontairement le gate et tous les hooks d'apprentissage.
+- **Builder = DATA, pas confiance** : le rapport du builder est injecté comme données, borné (20 fichiers / 50 k caractères de diff, 20 k de texte) et doit être validé par l'apprenant. Son diff est une photographie du working tree : il peut inclure des changements antérieurs au run — sauf en mode worktree, où le diff est calculé depuis un commit baseline et ne contient que le travail du run. La session enfant contourne volontairement le gate et tous les hooks d'apprentissage.
+- **Worktree du builder (opt-in, défaut off)** : `builderWorktree` (`/compagnon worktree on|off`) fait tourner le builder dans un worktree Git jetable ; le plugin applique le patch au main **avant** de supprimer le worktree. Si l'apply échoue, worktree et patch sont conservés (aucun code perdu, chemins dans le rapport). Un worktree frais n'a pas `node_modules`/`.venv`/`target` : les tests ne tournent qu'après retour dans le main, et le prompt du builder doit être autonome car `.compagnon/` peut y être absent (détail : [04](04-gate-builder-security.md)).
 - **Cleanup best-effort** : le cleanup abandonne les souscriptions, vide les buffers et retire les sessions enfants sans attendre ; un arrêt brutal peut laisser des sessions enfants non retirées.
 - **Modèle du builder configurable** : `builderModel` accepte `provider/model[#variant]` ; vide ou invalide retombe sur le modèle du parent. La valeur est lue à chaque run, sans `/reload`. Le builder reste toujours le sous-agent natif.
 - **Off mémoire seulement** : `/compagnon off` n'est pas persisté ; un restart ou `/reload` remet la session en mode normal.

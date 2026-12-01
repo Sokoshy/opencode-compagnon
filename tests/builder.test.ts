@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 
 import type { BuilderDeps } from "../src/builder.ts";
+import type { WorktreeHandle } from "../src/worktree.ts";
 
 // @ts-expect-error Bun runtime provides bun:test; tsconfig includes node types only
 const { mock } = await import("bun:test");
@@ -118,6 +119,31 @@ function makeDeps(
     isOff: () => false,
   } as unknown as BuilderDeps;
   return { deps, calls };
+}
+
+function fakeWorktree(overrides: Partial<WorktreeHandle> = {}) {
+  const calls = { diff: 0, apply: 0, remove: 0, hasChanges: 0 };
+  const handle: WorktreeHandle = {
+    directory: "/worktree",
+    baseline: "baseline-sha",
+    diff: async () => {
+      calls.diff += 1;
+      return overrides.diff ? ((await overrides.diff()) as string) : "@@ worktree";
+    },
+    hasChanges: async () => {
+      calls.hasChanges += 1;
+      return overrides.hasChanges ? await overrides.hasChanges() : true;
+    },
+    apply: async () => {
+      calls.apply += 1;
+      return overrides.apply ? await overrides.apply() : { ok: true };
+    },
+    remove: async (force?: boolean) => {
+      calls.remove += 1;
+      if (overrides.remove) await overrides.remove(force);
+    },
+  };
+  return { handle, calls };
 }
 
 function callNames(calls: Call[]): string[] {
@@ -390,6 +416,121 @@ test("runBuilder: a throwing model resolver falls back to the parent model", asy
   assert.equal(result.ok, true);
   assert.deepEqual(callInput(calls, "create").model, MODEL);
   assert.deepEqual(callInput(calls, "switchModel"), { sessionID: "builder-child", model: MODEL });
+});
+
+test("runBuilder: worktree runs the child there, applies the patch, then removes it", async () => {
+  const wt = fakeWorktree();
+  const { deps, calls } = makeDeps();
+  deps.createWorktree = async () => wt.handle;
+  const builder = createBuilder(deps);
+  const result = await builder.run("parent", "step");
+  assert.equal(result.ok, true);
+  assert.deepEqual(callInput(calls, "create").location, { directory: "/worktree" });
+  const diffs = calls.filter((call) => call.method === "diff");
+  assert.equal(diffs.length, 2);
+  for (const call of diffs) {
+    assert.deepEqual(call.input, {
+      location: { directory: "/worktree" },
+      mode: "working",
+      context: 3,
+    });
+  }
+  assert.equal(wt.calls.apply, 1);
+  assert.equal(wt.calls.remove, 1);
+  const report = callInput(calls, "synthetic").text as string;
+  assert.match(report, /worktree diff applied to the main tree/);
+  assert.match(report, /temporary worktree has been removed/);
+});
+
+test("runBuilder: worktree apply failure keeps the worktree and reports it", async () => {
+  const wt = fakeWorktree({
+    apply: async () => ({ ok: false, error: "conflict in src/a.ts" }),
+  });
+  const { deps, calls } = makeDeps();
+  deps.createWorktree = async () => wt.handle;
+  const builder = createBuilder(deps);
+  const result = await builder.run("parent", "step");
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "conflict in src/a.ts");
+  assert.equal(wt.calls.remove, 0);
+  const report = callInput(calls, "synthetic").text as string;
+  assert.match(report, /Worktree kept at \/worktree/);
+  assert.match(report, /NOT applied/);
+  assert.match(report, /src\/a\.ts/);
+});
+
+test("runBuilder: builder failure keeps a worktree with partial changes", async () => {
+  const wt = fakeWorktree();
+  const { deps, calls } = makeDeps(
+    {
+      context: async () => {
+        throw new Error("builder broke");
+      },
+    },
+    [
+      { data: [] },
+      { data: [{ file: "src/partial.ts", patch: "@@ partial", additions: 1, deletions: 0, status: "modified" }] },
+    ],
+  );
+  deps.createWorktree = async () => wt.handle;
+  const builder = createBuilder(deps);
+  const result = await builder.run("parent", "step");
+  assert.equal(result.ok, false);
+  assert.equal(wt.calls.hasChanges, 1);
+  assert.equal(wt.calls.remove, 0);
+  const report = callInput(calls, "synthetic").text as string;
+  assert.match(report, /Worktree kept at \/worktree/);
+  assert.match(report, /partial changes/);
+  assert.match(report, /src\/partial\.ts/);
+});
+
+test("runBuilder: builder failure without worktree changes removes it", async () => {
+  const wt = fakeWorktree({ hasChanges: async () => false });
+  const { deps } = makeDeps(
+    {
+      context: async () => {
+        throw new Error("builder broke");
+      },
+    },
+    [{ data: [] }, { data: [] }],
+  );
+  deps.createWorktree = async () => wt.handle;
+  const builder = createBuilder(deps);
+  const result = await builder.run("parent", "step");
+  assert.equal(result.ok, false);
+  assert.equal(wt.calls.hasChanges, 1);
+  assert.equal(wt.calls.remove, 1);
+});
+
+test("runBuilder: session.deleted and cleanup remove live worktrees", async () => {
+  for (const stop of ["sessionDeleted", "cleanup"] as const) {
+    const wt = fakeWorktree();
+    const gate = deferred<void>();
+    const { deps, calls } = makeDeps({ prompt: async () => gate.promise });
+    deps.createWorktree = async () => wt.handle;
+    const builder = createBuilder(deps);
+    const running = builder.run("parent", "step");
+    await waitFor(() => calls.some((call) => call.method === "prompt"), "prompt");
+    if (stop === "sessionDeleted") builder.sessionDeleted("builder-child");
+    else builder.cleanup();
+    gate.resolve();
+    await running;
+    assert.ok(wt.calls.remove >= 1, `${stop} removes the worktree`);
+  }
+});
+
+test("runBuilder: cancellation removes the worktree", async () => {
+  const wt = fakeWorktree();
+  const gate = deferred<void>();
+  const { deps, calls } = makeDeps({ prompt: async () => gate.promise });
+  deps.createWorktree = async () => wt.handle;
+  const builder = createBuilder(deps);
+  const running = builder.run("parent", "step");
+  await waitFor(() => calls.some((call) => call.method === "prompt"), "prompt");
+  builder.cancel("parent");
+  gate.resolve();
+  await running;
+  assert.ok(wt.calls.remove >= 1, "cancel removes the worktree");
 });
 
 test("runBuilder: off and builder sessions are skipped; double run is guarded", async () => {

@@ -52,6 +52,7 @@ import { Plugin, Skill } from "@opencode/plugin";
 
 import { compagnonDir, defaultConfig, loadConfig, updateConfig, type CompagnonConfig, type CompagnonMode } from "./config.ts";
 import { formatModelRef, parseModelRef } from "./model.ts";
+import { createBuilderWorktree } from "./worktree.ts";
 import { createGateState, MAX_SHIP_MINUTES, MUTATION_BUDGET, setEnabled, ship, type GateState } from "./gate.ts";
 import { isValidLevel, levelSpec, syncLevelMode } from "./dial.ts";
 import { gatePermissionReason } from "./permission-gate.ts";
@@ -244,6 +245,21 @@ export default Plugin.define({
       cwd: ctx.location.directory,
       isOff,
       resolveModel: () => parseModelRef(config.builderModel),
+      createWorktree: (input) => {
+        try {
+          if (!config.builderWorktree || !ctx.worktree) return Promise.resolve(null);
+          return createBuilderWorktree(
+            {
+              worktree: ctx.worktree,
+              projectID: ctx.location.project?.id,
+              cwd: ctx.location.directory,
+            },
+            input,
+          );
+        } catch {
+          return Promise.resolve(null);
+        }
+      },
     });
     const lastQuestions = new Map<string, string>();
     approval.onApproval((sid, step) => {
@@ -423,6 +439,22 @@ export default Plugin.define({
                 );
                 return;
               }
+              if (sub === "worktree") {
+                const value = (args[1] ?? "").toLowerCase();
+                if (value !== "on" && value !== "off") {
+                  await reply("compagnon worktree: usage — /compagnon worktree on|off.");
+                  return;
+                }
+                const old = config.builderWorktree;
+                config.builderWorktree = value === "on";
+                if (!updateConfig({ builderWorktree: config.builderWorktree })) {
+                  config.builderWorktree = old;
+                  await reply("compagnon worktree: not saved.");
+                  return;
+                }
+                await reply(`compagnon worktree: ${value}.`);
+                return;
+              }
               if (sub === "level") {
                 const raw = args[1] ?? "";
                 const level = Number(raw);
@@ -482,7 +514,7 @@ export default Plugin.define({
                   `${offPrefix}compagnon: gate ${gate.enabled ? "on" : "off"}, budget ${gate.budget}/${MUTATION_BUDGET}, ship ${shipLeft}; ` +
                     `dashboard ${dashText}; ` +
                     `state ${stateDir?.dir ?? "none"} (${active ? "active" : "inactive"}), pending ${pending ? "yes (pending decision)" : "no"}; ` +
-                    `builder model ${config.builderModel || "parent"}; ` +
+                    `builder model ${config.builderModel || "parent"}, worktree ${config.builderWorktree ? "on" : "off"}; ` +
                     `mode ${config.mode}, level ${config.level} (${levelSpec(config.level).name}).`,
                 );
                 return;

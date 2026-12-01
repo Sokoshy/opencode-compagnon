@@ -392,3 +392,50 @@ test("/compagnon stays registered off; dashboard/status work, learning commands 
     assert.equal(uiAccessed(), false);
   });
 });
+
+test("/compagnon worktree toggles builderWorktree, validates, restores on failed save, shows in status, no-op off", async () => {
+  await withSandbox(async (project) => {
+    const { ctx, commands, prompts } = makeCtx(project);
+    await plugin.setup(ctx);
+    const command = commandNamed(commands);
+
+    // No-op while the session is off (like level/mode/model): no prompt at all.
+    await run(command, "s1", "off");
+    const promptsWhileOff = prompts.length;
+    await run(command, "s1", "worktree on");
+    assert.equal(prompts.length, promptsWhileOff);
+    await run(command, "s1", "on");
+
+    await run(command, "s1", "worktree on");
+    assert.match(prompts.at(-1)?.text ?? "", /^compagnon worktree: on\.$/);
+
+    await run(command, "s1", "status");
+    assert.match(prompts.at(-1)?.text ?? "", /builder model parent, worktree on/);
+
+    await run(command, "s1", "worktree off");
+    assert.match(prompts.at(-1)?.text ?? "", /^compagnon worktree: off\.$/);
+    await run(command, "s1", "status");
+    assert.match(prompts.at(-1)?.text ?? "", /worktree off/);
+
+    // Only on|off are accepted.
+    await run(command, "s1", "worktree maybe");
+    assert.match(prompts.at(-1)?.text ?? "", /compagnon worktree: usage/);
+    await run(command, "s1", "worktree");
+    assert.match(prompts.at(-1)?.text ?? "", /compagnon worktree: usage/);
+
+    // The value is persisted in the sandbox config file.
+    const saved = JSON.parse(
+      fs.readFileSync(path.join(sandboxHome, ".compagnon", "config.json"), "utf8"),
+    ) as Record<string, unknown>;
+    assert.equal(saved.builderWorktree, false);
+
+    // Failed save: old value restored, "not saved." reported.
+    const dir = path.join(sandboxHome, ".compagnon");
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.writeFileSync(dir, "not a directory\n");
+    await run(command, "s1", "worktree on");
+    assert.match(prompts.at(-1)?.text ?? "", /^compagnon worktree: not saved\.$/);
+    await run(command, "s1", "status");
+    assert.match(prompts.at(-1)?.text ?? "", /worktree off/);
+  });
+});

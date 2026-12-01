@@ -36,6 +36,7 @@ Conséquences :
 - un `.compagnon` fichier bloque le fallback legacy et la remontée ;
 - un state symlinké est refusé ;
 - un dépôt imbriqué ou un worktree a son propre git root ;
+- le worktree jetable du builder (mode `builderWorktree`) est un répertoire temporaire distinct : `.compagnon/` peut y être absent et le builder ne dépend pas de la découverte d'état (le prompt porte la step — [04](04-gate-builder-security.md) §8.8) ;
 - le legacy est utilisé **en place**, sans migration.
 
 `defaultStateDir(cwd)` donne `<git root>/.compagnon`, ou `<cwd>/.compagnon` sans Git. La découverte ne crée rien.
@@ -55,7 +56,7 @@ Conséquences :
 
 `config.json` :
 
-- défauts : `level: 1`, `gate: "off"`, `mode: "sidecar"`, `builderModel: ""`, `dashboard.port: 4747` ;
+- défauts : `level: 1`, `gate: "off"`, `mode: "sidecar"`, `builderModel: ""`, `builderWorktree: false`, `dashboard.port: 4747` ;
 - chargement tolérant : fichier absent, illisible, JSON invalide ou champ hors type/plage → défaut **champ par champ** ; un BOM UTF-8 est retiré ;
 - sauvegarde atomique : fichier temporaire voisin, `fsync`, `rename`, permissions `0600`, nettoyage du temporaire en cas d'échec ; `saveConfig` retourne `false` au lieu de lever ;
 - `config.gate` est inerte : il est recopié lors d'une sauvegarde complète mais n'alimente jamais l'état runtime du gate.

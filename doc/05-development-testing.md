@@ -112,7 +112,7 @@ cd /home/sokoslay/Documents/Projects/Opencode/Plugins/compagnon
 |---|---|---|
 | `bun install` | installe le SDK et les dépendances de développement | `node_modules/` créé ou à jour |
 | `bun run typecheck` | `tsc --noEmit` sur `src/` et `tests/` | code de sortie `0`, aucune erreur |
-| `bun test` | exécute toute la suite | `327 pass`, `0 fail`, `17 files` |
+| `bun test` | exécute toute la suite | `346 pass`, `0 fail`, `18 files` |
 | `bun test tests/gate.test.ts` | exécute un seul fichier | passe selon le fichier ciblé |
 
 Résultat vérifié sur `fix/review-findings` :
@@ -125,12 +125,12 @@ $ tsc --noEmit
 $ bun test
 bun test v1.4.5 (a7733435c)
 
- 327 pass
+ 346 pass
  0 fail
-Ran 327 tests across 17 files. [1.59s]
+Ran 346 tests across 18 files. [1.59s]
 ```
 
-Le total de 327 correspond aux 327 tests répartis dans les 17 fichiers.
+Le total de 346 correspond aux 346 tests répartis dans les 18 fichiers.
 Le temps d'exécution dépend de la machine.
 
 ### Isolation des tests
@@ -245,23 +245,24 @@ simulé ou testent les modules purs directement.
 |---|---:|---|
 | `scaffold.test.ts` | 8 | Phase 0 : `/compagnon` toujours enregistrée, skills, restauration sur `context`, relecture fraîche, profil inactif/absent, compaction, absence de hook `prompt`, sandbox `node:os`. |
 | `deck.test.ts` | 26 | Deck global et SM-2 : leçon → quiz → carte manquée, intervalles, cartes dues, progression, réponses masquées, une seule leçon live, `gradeCard`, `dueCards`, validation, concepts, sauvegarde atomique, quarantaine, verrou inter-processus, réponse hors bornes. |
-| `state.test.ts` | 38 | Découverte de `.compagnon`/legacy dans la frontière Git, worktrees, priorité du state le plus proche, symlinks refusés, profil actif/paused, onboarding, compaction, restauration sans écriture, config. |
+| `state.test.ts` | 39 | Découverte de `.compagnon`/legacy dans la frontière Git, worktrees, priorité du state le plus proche, symlinks refusés, profil actif/paused, onboarding, compaction, restauration sans écriture, config. |
 | `gate.test.ts` | 55 | Niveaux 0–5, outils d'écriture, analyse bash, matrice gate/approbation/ship/budget, shape-check, canaux de texte, review 1–14 (substitution, options attachées, redirections, `git -c`, `xargs`, `-t`, `sed`, `pkgDir`, DoS `f()`), cohérence `syncLevelMode`. |
 | `reset.test.ts` | 24 | Aperçu et confirmation, empreinte, sauvegarde, remplacement atomique, state imbriqué/legacy/sans Git/partiel, confirmation périmée, autre projet, symlinks, fichiers non réguliers, échecs, aucun accès au deck global. |
 | `capture.test.ts` | 28 | Capture pure : `collectMutations`, `flushCapture`, `captureNote`, concepts shaky, fusion du build log (sections préservées, titres voisins, queue réattachée). |
 | `server.test.ts` | 11 | Serveur HTTP : UTF-8 coupé, POST avorté, anti-fuite, CSP/clickjacking, Host/Origin, traversée, corps > 1 Mo, `start()` concurrent, réutilisation same-BUILD, `stop()` pendant `start()`, BUILD page+deck/config. Ports éphémères. |
 | `question.test.ts` | 16 | Contrat exact : libellés, `FALLBACK_TEXT`, `form.created`/`form.replied`/`form.cancelled`, `execute.after`, `answers` natives, `approveOnce`, listener/fallback, flags par session, absence de `compagnon_question`. |
 | `tools.test.ts` | 7 | Outils Phase 3 : schémas JSON stricts, pipeline réel, erreurs douces, no-op off, guideline système. |
-| `command.test.ts` | 6 | `/compagnon` : `learn`, `status`, gate/ship par session, `model`, échec de sauvegarde level/mode/model, commande encore enregistrée off. |
-| `permission-gate.test.ts` | 27 | Glue Phase 4 : mapping, extraction, multi-ressources, gate off/on par session, exemptions, budget, ship/expiration, off, shape-check avant budget (dont absence de texte), deny-only, `config.gate` jamais chargé, `status`. |
-| `builder.test.ts` | 27 | Builder Phase 6 : upsert, texte d'étape, diff borné et baseline, modèle configuré vs hérité, ordre create/switch/prompt/wait/context/diff/remove/report, échecs, annulation, cleanup, approbation → builder, bypass enfant, suppression de session. |
+| `command.test.ts` | 7 | `/compagnon` : `learn`, `status`, gate/ship par session, `model`, `worktree`, échec de sauvegarde level/mode/model/worktree, commande encore enregistrée off. |
+| `permission-gate.test.ts` | 28 | Glue Phase 4 : mapping, extraction, multi-ressources, gate off/on par session, exemptions, budget, ship/expiration, off, shape-check avant budget (dont absence de texte), deny-only, `config.gate` jamais chargé, `status`. |
+| `builder.test.ts` | 33 | Builder Phase 6 : upsert, texte d'étape, diff borné et baseline, modèle configuré vs hérité, worktree (apply/remove, échec d'apply, échec builder avec/sans changements, annulation, `session.deleted`, cleanup), ordre create/switch/prompt/wait/context/diff/remove/report, échecs, approbation → builder, bypass enfant, suppression de session. |
 | `model.test.ts` | 3 | `parseModelRef`/`formatModelRef` : provider/model, variantes, IDs avec `/`, références invalides, fallbacks. |
 | `capture-glue.test.ts` | 21 | Glue Phase 5 : canonicalisation, buffer par session, build log, `flushSession` + retry, rappel des cartes dues, vrais hooks `execute.after`, `step.ended`, `execution.succeeded`, `idle`, cleanup. |
 | `dashboard-lifecycle.test.ts` | 10 | Cycle Phase 7 : cache/fallback, aucun démarrage à la construction, `start` notifie sans navigateur, `open` démarre/ouvre, auto-start silencieux, `detached`, `stop` idempotent, erreurs avalées, cleanup. |
 | `off.test.ts` | 11 | Phase 8 : off silence tout, disque/reload intacts, annulation builder sans rapport, off avant approbation, suppression de session, `form.created`/clé unifiée, approbations non créditées entre sessions, location filter, gate par session. |
 | `coherence.test.ts` | 8 | Cohérence finale : format du rapport quiz, `takeUnreported` une seule fois dans `context`, livraison même profil inactif, off ne consomme rien, `setLearningModeLine`, pause/resume, reset par commande. |
+| `worktree.test.ts` | 11 | Mode worktree du builder (`builderWorktree`) : miroir du tree sale (suivis + untracked), commit baseline, patch et apply au main, apply depuis la racine Git quand `cwd` est un sous-dossier, binaire non-UTF-8, conflit réel → worktree + patch conservés, échec builder avec/sans changements, `off`/`session.deleted`/cleanup → suppression forcée. Répertoires Git temporaires (`mkdtemp`), pas de vrai `~/.compagnon`. |
 
-Total : **327 tests dans 17 fichiers**.
+Total : **346 tests dans 18 fichiers**, dont la suite worktree (§8).
 
 Conventions à respecter en ajoutant un test :
 
@@ -298,7 +299,7 @@ Conventions à respecter en ajoutant un test :
    bun test
    ```
 
-   Attendu : `327 pass`, `0 fail`, `17 files` tant que la suite n'a pas changé.
+   Attendu : `346 pass`, `0 fail`, `18 files` tant que la suite n'a pas changé.
 
 5. **Recharger** avec `/reload` ou l'appel API du §4. Un reload est nécessaire
    après toute modification de `src/index.ts` ou des modules importés au
@@ -389,6 +390,15 @@ chaque correctif et son test.
   laisser une session enfant orpheline.
 - **`builderModel` optionnel.** `provider/model[#variant]` est lu à chaque run ;
   vide ou invalide retombe sur le modèle du parent. Aucun reload n'est requis.
+- **Mode worktree du builder.** `builderWorktree`
+  (défaut `false`, `/compagnon worktree on|off`) : le builder tourne dans un
+  worktree Git jetable, patch appliqué au main avant suppression ; échec
+  d'apply → worktree + patch conservés (aucun code perdu, chemins dans le
+  rapport). Limites : dépendances absentes d'un worktree frais
+  (`node_modules`/`.venv`/`target` — tests seulement si présents, sinon le
+  rapport le dit, tests de référence dans le main), conflit d'apply si le main
+  bouge, miroir du tree sale figé au début du run, apply concurrents entre
+  sessions. Voir [04](04-gate-builder-security.md) §8.8.
 - **Off mémoire seulement.** `/compagnon off` n'est pas persisté ; un restart ou
   un `/reload` remet la session en mode normal. Le off supprime l'état de gate
   de la session, donc un `on` ne réactive pas un gate précédemment armé.
@@ -405,7 +415,7 @@ chaque correctif et son test.
 - [ ] `bun install` ; vérifier la version résolue de `@opencode/plugin` et
       décider si un lockfile doit être versionné pour la reproductibilité.
 - [ ] `bun run typecheck` → code de sortie 0.
-- [ ] `bun test` → `327 pass`, `0 fail`, `17 files` (ou mettre à jour ce document
+- [ ] `bun test` → `346 pass`, `0 fail`, `18 files` (ou mettre à jour ce document
       et le total si la suite a changé).
 - [ ] Vérifier qu'aucun test n'a écrit dans le vrai `~/.compagnon/` (liste ou
       horodatage avant/après, ou exécution avec un `HOME` temporaire).

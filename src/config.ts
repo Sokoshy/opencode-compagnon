@@ -35,6 +35,8 @@ export interface CompagnonConfig {
   mode: CompagnonMode;
   /** Builder model as `provider/model[#variant]`; empty inherits the parent. */
   builderModel: string;
+  /** Builder runs in a dedicated git worktree instead of the project tree. */
+  builderWorktree: boolean;
   /** Local dashboard behaviour. */
   dashboard: CompagnonDashboardConfig;
 }
@@ -64,6 +66,7 @@ export function defaultConfig(): CompagnonConfig {
     gate: "off",
     mode: "sidecar",
     builderModel: "",
+    builderWorktree: false,
     dashboard: { port: DEFAULT_PORT },
   };
 }
@@ -98,6 +101,7 @@ export function normalizeConfig(raw: unknown): CompagnonConfig {
     gate: pickEnum<CompagnonGate>(raw.gate, GATES, defaults.gate),
     mode: pickEnum<CompagnonMode>(raw.mode, MODES, defaults.mode),
     builderModel: typeof raw.builderModel === "string" ? raw.builderModel.trim() : defaults.builderModel,
+    builderWorktree: typeof raw.builderWorktree === "boolean" ? raw.builderWorktree : defaults.builderWorktree,
     dashboard: {
       port: pickInt(dashboard.port, 1, 65535, defaults.dashboard.port),
     },

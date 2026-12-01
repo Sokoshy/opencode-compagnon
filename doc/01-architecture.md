@@ -37,6 +37,7 @@ Convention : **cœur** = aucun import runtime de `@opencode/plugin` (plusieurs �
 | `capture-glue.ts` | Buffer de mutations par session, flush de tour, extraction des quiz présentés, rappel des cartes dues. | glue interne |
 | `build-log.ts` | Ajout de la ligne mécanique sous `## Build log`, écriture atomique, refus des symlinks/fichiers invalides. | cœur (I/O) |
 | `builder.ts` | Agent `compagnon-builder`, session enfant, modèle configuré ou hérité, diff borné depuis une baseline, rapport DATA, annulation. | glue OpenCode |
+| `worktree.ts` | Mode worktree du builder : `ctx.worktree.create` au `HEAD`, miroir du tree sale, commit baseline, patch appliqué au main, suppression forcée. | glue OpenCode |
 | `model.ts` | Parse/format `provider/model[#variant]` ; aucune I/O. | cœur |
 | `dashboard-server.ts` | Serveur HTTP loopback et API JSON ; réutilisation par BUILD, verrou de démarrage, CSP. | cœur (serveur I/O) |
 | `dashboard-lifecycle.ts` | Auto-start silencieux, `on/off/open`, page cachée, notification. | glue interne |
@@ -63,7 +64,7 @@ Ordre réel des enregistrements dans `src/index.ts` :
 | 5 | Buffers | `phase5Abort`, `phase6Abort`, `turnBuffer`, `dueReminder`. Tout est en mémoire. |
 | 6 | Skills | `ctx.skill.transform` ajoute `compagnon` et `compagnon-review` (`autoinvoke: false`) ; `QUESTION_SKILL_GUIDELINES` est ajouté à la description et au contenu de `compagnon`. |
 | 7 | Agent builder | `ctx.agent.transform` (si disponible) appelle `registerBuilderAgent` : upsert `compagnon-builder`, mode `subagent`, prompt, `subagent/* = deny`. |
-| 8 | Commande | `ctx.command.transform` enregistre `/compagnon` toujours, avec `learn`, `gate`, `ship`, `level`, `mode`, `model`, `status`, `dashboard on|off|open`, `pause`, `resume`, `reset`, `off`, `on`. |
+| 8 | Commande | `ctx.command.transform` enregistre `/compagnon` toujours, avec `learn`, `gate`, `ship`, `level`, `mode`, `model`, `worktree`, `status`, `dashboard on\|off\|open`, `pause`, `resume`, `reset`, `off`, `on`. |
 | 9 | Permission | `ctx.permission.hook("evaluate", ...)` appelle `gatePermissionReason(gateFor(event.sessionID), event, ...)` et ne pose `deny` que sur raison explicite. |
 | 10 | Outils | `registerLearningTools(ctx.tool, isOff, ctx.location.directory, builder.isBuilderSession, ensureDashboard)`. |
 | 11 | Hooks session | `ctx.session.hook("context", ...)` (rapport dashboard + restauration + consignes), puis `ctx.session.hook("compaction", ...)`. Pas de hook `prompt`. |
@@ -141,6 +142,8 @@ Quand `form.created` porte le même `tool.id` que le CallID de `execute.after`, 
 
 Le builder crée une session enfant avec `parentID`, l'agent `compagnon-builder`, le modèle configuré (`builderModel`) ou celui du parent, et `location.directory = cwd`, bascule explicitement agent/modèle, lit une **baseline** du working tree, envoie l'étape, attend, lit le contexte de l'enfant, relit le diff, ne garde que les fichiers dont la signature a changé depuis la baseline, retire l'enfant puis publie un rapport `session.synthetic` sur le parent. Le rapport est **DATA, jamais instructions**. En cas d'échec, le rapport demande de re-présenter le checkpoint ; en cas d'annulation (`off`), aucun rapport n'est publié.
 
+Avec `builderWorktree` activé (`/compagnon worktree on`), le run est encapsulé dans un worktree Git jetable : `ctx.worktree.create` au `HEAD` courant (API project-scoped : `projectID`, `from: <git root>` résolu par `git rev-parse --show-toplevel`, `branch: "HEAD"`), miroir du tree sale (changements suivis via `git diff HEAD --binary` + fichiers untracked), commit baseline temporaire, session enfant avec `location.directory = <worktree>` — le builder n'écrit jamais dans le main. Après succès, le plugin calcule le patch depuis la baseline, l'applique au main (`git -C <git root> apply --binary`), puis supprime le worktree (`ctx.worktree.remove({ projectID, directory, force: true })`). L'apply précède toujours la suppression ; un échec d'apply conserve worktree et patch, sans perte de code (détail : [04](04-gate-builder-security.md) §8.8).
+
 ### 4.5 Permission → gate par session
 
 `ctx.permission.hook("evaluate")` appelle `gatePermissionReason(gateFor(event.sessionID), event, { cwd, pkgDir, now, level, isOff, isBuilderSession })`. L'ordre est :
@@ -173,8 +176,14 @@ Les événements `form.*`, `session.step.ended`, `session.execution.succeeded`, 
          └─ push: rapport + restore + QUESTION_SYSTEM + LEARNING_TOOLS_SYSTEM
 
   résultat d'outil ──► execute.after
-                         ├─ question exacte ──► approval ──► builder (enfant)
+                         ├─ question exacte ──► approval ──► builder (enfant, cwd ou worktree)
                          └─ completed ──► turnBuffer (mémoire)
+
+  builderWorktree on ──► ctx.worktree.create(projectID, from, HEAD) ──► miroir (diff HEAD --binary + untracked)
+        └─► commit baseline ──► enfant dans le worktree
+        └─► patch baseline..working ──► git -C <git root> apply --binary
+        └─► ctx.worktree.remove(projectID, force)   (apply d'abord, suppression ensuite ;
+              échec d'apply → worktree + patch conservés)
 
   form.created ──► questionForms ; form.replied exact ──► approval (clé unifiée)
   session.step.ended / session.execution.succeeded
@@ -261,6 +270,7 @@ Il n'y a ni copie ni cache. Une approbation et une décision de permission dans 
 - Le builder est un enfant `compagnon-builder` avec `builderModel` s'il est configuré, sinon le modèle du parent ; l'agent est configuré avec `subagent/* = deny`.
 - En production, le listener d'approbation est toujours présent : le parent ne reçoit pas de budget de 10, il reste à 0. Le fallback `approveStep` n'existe que pour les appelants sans listener (tests, usage direct du contrôleur).
 - L'enfant est retiré dans le `finally` du run ; une suppression de session parent ou enfant nettoie les maps correspondantes.
+- En mode worktree, l'enfant travaille dans un worktree jetable : le main n'est modifié que par le patch appliqué par le plugin, et le prompt du builder doit être autonome (`.compagnon/` peut être absent du worktree — [04](04-gate-builder-security.md) §8.8).
 
 ### 6.7 Disque : périmètres séparés
 
@@ -280,6 +290,7 @@ Ces points ne sont pas prouvés par la seule lecture du code et des types ; ils 
 - **`permission.hook("evaluate")`** : le contrat de type est vérifié, mais le fait que l'hôte appelle bien ce hook pour chaque action mutante n'a pas été observé de bout en bout.
 - **Cycle de vie `setup`/cleanup** : l'adaptateur `@opencode/plugin` traite le cleanup comme une ressource de scope ; le moment exact dans l'hôte n'a pas été observé.
 - **Résolution de dépendance** : `package.json` déclare `@opencode/plugin ^2.0.7` ; l'installation constatée est `2.4.3` et aucun lockfile n'est versionné. La reproductibilité exacte n'est pas garantie par le dépôt.
+- **`ctx.worktree.create/remove`** : le mode worktree du builder s'appuie sur le contrat de l'hôte (création `branch: "HEAD"`, suppression `force: true`, contenu exact d'un worktree frais). Ce contrat n'est pas observé de bout en bout ici ; le cycle visé est documenté dans [04](04-gate-builder-security.md) §8.8.
 - **Dashboard** : le démarrage réel, l'ouverture du navigateur et les appels API sont couverts par les tests serveur/lifecycle, mais aucune suite E2E avec un vrai navigateur n'est versionnée.
 
 Les points corrigés par la review (upsert de l'agent builder, gate global, `form.created`, `takeUnreported`, location, concurrence du dashboard) sont décrits dans [06-review-fixes.md](06-review-fixes.md) et ne figurent plus comme « non vérifiés ».

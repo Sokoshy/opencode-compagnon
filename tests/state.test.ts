@@ -529,6 +529,7 @@ test("config: defaults when the file is absent", (t) => {
     gate: "off",
     mode: "sidecar",
     builderModel: "",
+    builderWorktree: false,
     dashboard: { port: DEFAULT_PORT },
   });
   assert.deepEqual(loadConfig(), defaultConfig());
@@ -552,6 +553,7 @@ test("config: corrupt or partial files keep per-field defaults", (t) => {
     gate: "on",
     mode: "sidecar",
     builderModel: "",
+    builderWorktree: false,
     dashboard: { port: 5000 },
   });
 
@@ -571,6 +573,7 @@ test("config: save is atomic, creates the directory and round-trips", (t) => {
     gate: "on" as const,
     mode: "inline" as const,
     builderModel: "mistral/mistral-large-4#high",
+    builderWorktree: true,
     dashboard: { port: 4800 },
   };
   assert.equal(saveConfig(wanted), true);
@@ -600,6 +603,24 @@ test("config: a UTF-8 BOM is ignored on load", (t) => {
   const loaded = loadConfig();
   assert.equal(loaded.level, 4);
   assert.equal(loaded.gate, "on");
+});
+
+test("config: builderWorktree defaults to false, keeps booleans only, round-trips", (t) => {
+  const home = tempHome(t);
+  assert.equal(defaultConfig().builderWorktree, false);
+  assert.equal(normalizeConfig({ builderWorktree: true }).builderWorktree, true);
+  assert.equal(normalizeConfig({ builderWorktree: false }).builderWorktree, false);
+  // Anything non-boolean keeps the default.
+  for (const bad of ["on", "off", 1, 0, null, [], {}]) {
+    assert.equal(normalizeConfig({ builderWorktree: bad }).builderWorktree, false, JSON.stringify(bad));
+  }
+  // Round-trip through disk.
+  assert.equal(updateConfig({ builderWorktree: true }), true);
+  assert.equal(loadConfig().builderWorktree, true);
+  const file = path.join(home, ".compagnon", "config.json");
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).builderWorktree, true);
+  assert.equal(updateConfig({ builderWorktree: false }), true);
+  assert.equal(loadConfig().builderWorktree, false);
 });
 
 test("config: updateConfig patches and reports a failed save", (t) => {
